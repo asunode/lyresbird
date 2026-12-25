@@ -901,6 +901,12 @@ class FinishWindow(Window):
         self.play_button.clicked.connect(self.play)
         self.view_button.clicked.connect(self.view)
         self.button_row([self.folder_button, self.view_button, self.play_button], left=[self.delete_button])
+        # four buttons: widen the window if their text needs it (depends on the font)
+        buttons = (self.delete_button, self.folder_button, self.view_button, self.play_button)
+        for b in buttons:
+            b.ensurePolished()
+        needed = sum(max(b.minimumWidth(), b.sizeHint().width()) for b in buttons) + 3 * 8 + 2 * MARGIN + 24
+        self.setFixedWidth(max(400, needed))
         self.timer = QTimer(self)
         self.timer.setSingleShot(True)
         self.timer.timeout.connect(self._timeout)

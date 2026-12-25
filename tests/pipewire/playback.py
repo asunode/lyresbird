@@ -206,3 +206,54 @@ def music_wav(path: Path, seconds: float, block: float = 12.0, seed: int = 0) ->
             done += d
             k += 1
     return path
+
+
+# --- position from pitch: a chirp whose frequency says where in the file it is --------------------------------
+CHIRP_F0, CHIRP_K = 300.0, 100.0   # Hz at 0 s, Hz per second
+
+
+def chirp_wav(path: Path, seconds: float, amp: float = 0.4) -> Path:
+    import wave
+    t = np.arange(int(seconds * RATE)) / RATE
+    x = amp * np.sin(2 * np.pi * (CHIRP_F0 * t + CHIRP_K * t * t / 2))
+    pcm = np.repeat((x * 32767).astype("<i2"), 2)
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(2)
+        w.setsampwidth(2)
+        w.setframerate(RATE)
+        w.writeframes(pcm.tobytes())
+    return path
+
+
+def chirp_positions(x: np.ndarray, hop: float = 0.01, win: int = 2048) -> tuple[np.ndarray, np.ndarray]:
+    """(sample index of each window centre, file position heard there or NaN for silence)."""
+    w = np.hanning(win)
+    starts = np.arange(0, len(x) - win, int(hop * RATE))
+    centres = starts + win // 2
+    pos = np.full(len(starts), np.nan)
+    pad = 32768
+    freqs = np.fft.rfftfreq(pad, 1 / RATE)
+    for k, s in enumerate(starts):
+        seg = x[s:s + win]
+        if np.sqrt(np.mean(seg ** 2)) < 0.05:
+            continue
+        spec = np.abs(np.fft.rfft(seg * w, pad))
+        i = int(np.argmax(spec[1:-1])) + 1
+        a, b, c = np.log(spec[i - 1:i + 2] + 1e-12)
+        f = freqs[i] + (a - c) / (2 * (a - 2 * b + c)) * (freqs[1] - freqs[0])
+        pos[k] = (f - CHIRP_F0) / CHIRP_K
+    return centres, pos
+
+
+def heard_start(times: np.ndarray, pos: np.ndarray, after: float, before: float, near: float,
+                tolerance: float = 0.6) -> tuple[float, float] | None:
+    """For a jump to about `near` made at `after`: (time the new audio was first heard, the file position it
+    started from). The start position is the intercept of position − elapsed over the steady part."""
+    sel = np.flatnonzero((times >= after) & (times < before) & ~np.isnan(pos) & (np.abs(pos - near) < tolerance))
+    if len(sel) < 10:
+        return None
+    t_first = times[sel[0]]
+    steady = sel[(times[sel] > t_first + 0.06) & (times[sel] < before - 0.03)]
+    if len(steady) < 5:
+        return None
+    return float(t_first), float(np.median(pos[steady] - (times[steady] - t_first)))

@@ -19,12 +19,13 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from tests.pipewire import helpers as h  # noqa: E402
+from tests.pipewire.playback import music_wav  # noqa: E402
 
 ARGS = [a for a in sys.argv[1:] if a != "--all"]
 KEEP_ALL = "--all" in sys.argv[1:]
 OUT = Path(ARGS[0]).resolve() if ARGS else ROOT / "docs" / "screenshots"
 # The images README.md shows (keep the two in step).
-README_IMAGES = {"panel_light", "panel_dark", "recording_dark", "finish_light"}
+README_IMAGES = {"panel_light", "panel_dark", "recording_dark", "finish_light", "viewer_dark"}
 WORK = ROOT / "tests" / "results" / "screenshots-work"
 
 
@@ -50,7 +51,8 @@ def main() -> int:
             player.serial("Morning Tide — Harbor Lights")
             player.cmd("pause C")
             a = h.App("shots", WORK, sink.name, player.pid, persistent=True, folder=home / "Music" / "Lyresbird",
-                      extra_env={"LYRESBIRD_FINISH_MS": "600000", "HOME": str(home)})
+                      extra_env={"LYRESBIRD_FINISH_MS": "600000", "HOME": str(home),
+                                 "XDG_CACHE_HOME": str(home / ".cache"), "LYRESBIRD_PLAYBACK_TARGET": sink.name})
             a.folder.mkdir(parents=True, exist_ok=True)
             for i, (name, sec) in enumerate([("Evening-Rain_2026-12-24_21-10.flac", 95),
                                              ("Paper-Planets_2026-12-25_09-02.mp3", 252),
@@ -105,6 +107,23 @@ def main() -> int:
             both(a, "finish", "finish_converting")
             a.wait_conversion(300)
             a.close_finish()
+            # the waveform viewer: a made-up song with quiet, bright and silent parts; the play line in the middle
+            song = music_wav(a.folder / "Night-Drive_2026-12-25_20-10.wav", 75)
+            a.cmd_("view", path=str(song))
+            a.wait(lambda d: d["viewer"] and d["viewer"]["done"], 20, "viewer")
+            a.cmd_("viewer_click", seconds=27.4)
+            h.pause(0.6)
+            a.cmd_("viewer_key", key="space")
+            a.wait(lambda d: not d["viewer"]["playing"], 5, "pause")
+            a.cmd_("viewer_hover", fraction=0.71)
+            both(a, "viewer", "viewer")
+            a.cmd_("viewer_resize", width=560, height=320)
+            both(a, "viewer", "viewer_small")
+            a.cmd_("viewer_resize", width=1280, height=540)
+            a.cmd_("viewer_wheel", fraction=0.36, steps=5)
+            a.cmd_("viewer_hover", fraction=0.55)
+            both(a, "viewer", "viewer_large_zoomed")
+            a.cmd_("viewer_button", button="close")
             a.quit()
             e = h.App("shots-error", WORK, "no_such_output", player.pid, persistent=True,
                       folder=home / "Music" / "Lyresbird", extra_env={"HOME": str(home)})

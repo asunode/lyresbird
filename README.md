@@ -22,8 +22,12 @@ record.
   <em>Recording</em>
 </p>
 <p align="center">
-  <img src="docs/screenshots/finish_light.png" alt="The Saved window: file name, length and size, the WAV, MP3 and FLAC choice, and Delete, Open folder and Play" width="400"><br>
+  <img src="docs/screenshots/finish_light.png" alt="The Saved window: file name, length and size, the WAV, MP3 and FLAC choice, and Delete, Open folder, Waveform and Play" width="443"><br>
   <em>Saved</em>
+</p>
+<p align="center">
+  <img src="docs/screenshots/viewer_dark.png" alt="The waveform viewer: thin vertical lines on a dark background, coloured from purple for deep sounds to yellow for bright ones, a time ruler below, and Play, a colour scale and Show all" width="640"><br>
+  <em>Waveform</em>
 </p>
 
 The app and song names in the screenshots are made up.
@@ -38,14 +42,20 @@ The app and song names in the screenshots are made up.
   audio in a separate file until you answer.
 - **Out of the way while recording.** The elapsed time is shown in the top bar, and its menu has Stop. Without a
   top bar icon, a small recording window is shown instead.
-- **Saved window.** Rename the file in place, play it, open its folder, or delete it to the Trash with Undo.
+- **Saved window.** Rename the file in place, play it, see its waveform, open its folder, or delete it to the
+  Trash with Undo.
 - **WAV, MP3 or FLAC.** Recordings are captured as WAV (48 kHz, 16-bit, stereo) and can be converted in the Saved
   window:
   - **MP3** (192 kbps): the original WAV is moved to the Trash, so you can get it back.
   - **FLAC**: Lyresbird decodes the FLAC file and checks that its samples are identical to the WAV, sample for
     sample. Only then is the WAV deleted. If they differ, the WAV stays and an error is shown.
   - The format you choose is remembered and applied automatically to your next recordings.
-- **Recent recordings.** The newest three recordings are listed in the panel and play with one click.
+- **Recent recordings.** The newest three recordings are listed in the panel and play with one click. The small
+  wave button next to each opens it in the waveform viewer.
+- **Waveform viewer.** See a recording and listen from any point. The height of each line is the loudness, and its
+  colour is how bright the sound is: deep sounds are purple, then pink, red and orange, the brightest yellow.
+  Silence is a flat line. Click to play from there, zoom with the mouse wheel where the pointer is, and see the
+  time under the pointer. Long files open at once and fill in while they are read; the result is cached.
 - **Optional keyboard shortcut** (GNOME): press it to open the panel, and press it while recording to stop. It is
   never put on a key that is already used.
 - Light and dark theme, following the system.
@@ -55,13 +65,14 @@ named after what was playing and when, for example `Morning-Tide_2026-12-25_10-1
 
 ## Requirements
 
-- Linux with **PipeWire** and its command-line tools `pw-record` and `pw-dump` (Debian/Ubuntu package:
-  `pipewire-bin`).
+- Linux with **PipeWire** and its command-line tools `pw-record`, `pw-dump` and `pw-cat` (Debian/Ubuntu package:
+  `pipewire-bin`). `pw-cat` is only needed to listen in the waveform viewer.
 - **Python 3.10 or newer** with the `venv` module (Debian/Ubuntu: `python3-venv`).
-- **PySide6** (Qt for Python). The install script installs it from PyPI into a private virtual environment, so you
-  need an internet connection the first time.
+- **PySide6** (Qt for Python) and **numpy**. The install script installs them from PyPI into a private virtual
+  environment, so you need an internet connection the first time.
 - Optional:
-  - `ffmpeg` and `ffprobe`, for MP3 and FLAC; WAV works without them.
+  - `ffmpeg` and `ffprobe`, for MP3 and FLAC (converting, and showing them in the waveform viewer); WAV works
+    without them.
   - `gdbus` (`libglib2.0-bin`), to show song titles from media players.
   - `python3-gi` for the system Python, for the elapsed time in the top bar. GNOME also needs the AppIndicator
     extension, which Ubuntu includes.
@@ -106,6 +117,15 @@ To update, run `git pull` and `./install.sh` again.
    convert it (see Features for what happens to the WAV), or delete it to the Trash (Undo is offered for
    10 seconds). The window closes by itself after a minute unless you are using it.
 
+**Waveform** (in the Saved window, or the small wave button next to a recent recording) opens the waveform viewer.
+You can also open any WAV, MP3 or FLAC file with `~/.local/share/lyresbird/venv/bin/lyresbird FILE`.
+
+- **Play** / **Pause**, or the Space bar. A line shows where playback is.
+- Click the waveform to play from that point. The Left and Right arrow keys jump 5 seconds.
+- The mouse wheel zooms in and out where the pointer is. Shift+wheel, a sideways wheel or the scroll bar moves
+  along the recording. Double-click the waveform, or click **Show all**, to see all of it again.
+- The window can be resized from its edges. Playback stops when a recording starts.
+
 If the recorded app opens new audio and it is not clear that it belongs to the recording, a small window asks
 **Add to recording** or **Don't add**. The recording continues while it waits. If you never answer, the new audio
 is saved next to the recording as a separate file.
@@ -126,7 +146,8 @@ Run it with `--help` for all options.
 ```
 
 Close Lyresbird first; the script refuses to run while it is open. It removes the app, the menu entry, the icon,
-the settings (`~/.config/lyresbird`) and the keyboard shortcut, if it was added. **Your recordings are not
+the settings (`~/.config/lyresbird`), the waveform cache (`~/.cache/lyresbird`) and the keyboard shortcut, if it
+was added. **Your recordings are not
 touched.** Delete `~/Music/Lyresbird` yourself if you no longer want them.
 
 ## Known limitations
@@ -140,6 +161,10 @@ touched.** Delete `~/Music/Lyresbird` yourself if you no longer want them.
   "Playback". The file is then named after the app.
 - Recording is always 48 kHz 16-bit stereo. MP3 is fixed at 192 kbps.
 - A recording stops by itself after 3 hours.
+- The waveform colour is the spectral centroid, a measure of how bright the sound is, not the musical note. When
+  deep and high sounds play together, the colour shows their balance.
+- In the waveform viewer, after a click or a jump in an MP3 or FLAC file the sound starts about 0.15 s later
+  (ffmpeg starts decoding at the new point); in a WAV file about 0.05 s later. Playback goes to the default output.
 - The interface is in English only for now. All texts are in `lyresbird/i18n.py`, ready for translations.
 
 ## Development and testing
@@ -151,7 +176,8 @@ python3 -m venv .venv
 ```
 
 A plain `pytest` run takes a few seconds and needs no audio hardware. It covers file names, the WAV writer,
-conversion (if ffmpeg is installed), settings, paths and the windows, which are drawn offscreen.
+conversion (if ffmpeg is installed), settings, paths, the waveform analysis (colours of known tones, heights,
+silence, damaged files, the cache) and the windows, which are drawn offscreen.
 
 The PipeWire tests need a running PipeWire session. They also need the system Python with `python3-gi` and
 GStreamer (`gstreamer1.0-plugins-good` for `pulsesink`); this plays the test tones. The tones go to a temporary
@@ -172,8 +198,12 @@ systemd-run --user --scope -p MemoryMax=1G -p MemorySwapMax=0 .venv/bin/python -
   - the panel and the Saved window: rename, Trash and undo;
   - the three formats;
   - crashes of the app, the converter and ffmpeg;
-  - the shortcut command.
-- `-m "pipewire and slow"` runs a five-minute recording.
+  - the shortcut command;
+  - the waveform viewer: what is heard after a click or a jump is where it was clicked (within 0.1 s), playback
+    stops before a recording starts and never ends up in it, no player process is left behind, and damaged,
+    empty or vanishing files.
+- `-m "pipewire and slow"` runs a five-minute recording, and opens one-hour WAV and MP3 files in the waveform
+  viewer (it measures reading time, memory and drawing times; it writes about 800 MB of temporary files).
 - `-m "pipewire and desktop"` tests the GNOME shortcut with real key presses. It uses a free, temporary key
   combination and removes it at the end. It needs write access to `/dev/uinput`.
 
@@ -185,6 +215,7 @@ Code layout:
 
 - `lyresbird/recorder.py`: capture and source following.
 - `lyresbird/convert.py`: format conversion.
+- `lyresbird/waveform.py`: waveform analysis and its cache; `lyresbird/player.py`: the viewer's player process.
 - `lyresbird/ui/`: the PySide6 interface.
 - `lyresbird/i18n.py`: all user-facing text.
 

@@ -4,6 +4,34 @@ All notable changes to this project are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+Planned as 0.2.0.
+
+### Added
+
+- Waveform viewer: shows a recording as thin vertical lines on a dark background. The height is the loudness
+  and the colour is how bright the sound is (spectral centroid), from purple for deep sounds through pink, red and
+  orange to yellow for the brightest; silence is a flat line. A time ruler, the file name, length and format, and
+  a small colour scale.
+- Listening in the viewer: Play / Pause (Space), click the wave to play from there, Left / Right to jump 5 s.
+  The play line follows what is heard (measured within 0.03 s). The mouse wheel zooms where the pointer is,
+  Shift+wheel or the scroll bar moves, double-click or Show all shows everything; the time under the pointer is
+  shown. The window can be resized.
+- The viewer opens from the Saved window (Waveform), from a small button next to each recent recording (a click
+  on the row still plays it), and from the command line: `lyresbird FILE`. WAV, MP3 and FLAC; WAV also opens
+  without ffmpeg.
+- Long files open at once: the audio is read piece by piece in the background and the wave fills in as it is
+  ready (a one-hour WAV in about 9 s). Results are cached in `~/.cache/lyresbird` (at most 64 MB) and read again
+  when the file changes.
+- Playback runs in its own process (feeding `pw-cat`); it is not listed as a source, it stops before a recording
+  starts and stays off until the recording ends, so it never ends up in "All system audio".
+
+### Changed
+
+- numpy is now a dependency (installed into the app's virtual environment).
+- `uninstall.sh` also removes the waveform cache. `install.sh` names `pw-cat` if it is missing.
+
 ## [0.1.0] - 2026-12-25
 
 First public version.

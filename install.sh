@@ -78,7 +78,7 @@ fi
 echo "Creating the virtual environment in $VENV…"
 mkdir -p "$APP_DIR"
 "$PYTHON" -m venv "$VENV"
-echo "Installing Lyresbird and PySide6 into it (this downloads PySide6, about 80 MB)…"
+echo "Installing Lyresbird, PySide6 and numpy into it (this downloads about 100 MB)…"
 PIP_NO_CACHE_DIR=1 "$VENV/bin/python" -m pip install --quiet --disable-pip-version-check --no-cache-dir --upgrade "$SOURCE_DIR"
 
 echo "Checking that the app starts…"

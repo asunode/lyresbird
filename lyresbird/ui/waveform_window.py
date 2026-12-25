@@ -849,7 +849,7 @@ class WaveformWindow(Window):
             "wave_message": v.message, "message": self.message.text() if self.message.isVisible() else None,
             "error": self.error_code, "removed": self.removed, "recording": self.recording,
             "duration": round(v.duration, 3), "blocks": a.blocks if a else 0,
-            "total_blocks": a.total_blocks if a else None, "done": bool(a and a.done),
+            "total_blocks": a.total_blocks if a else None, "done": bool(a and a.done and self.analysed_at),
             "from_cache": bool(a and a.from_cache),
             "first_wave_s": round(self.first_wave_at - self.opened_at, 3) if self.first_wave_at else None,
             "analysis_s": round(self.analysed_at - self.opened_at, 3) if self.analysed_at else None,
