@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Lyresbird
+GenericName=Audio Recorder
+Comment=Record audio from any app or the whole system
+Exec=@EXEC@
+Icon=lyresbird
+Terminal=false
+Categories=AudioVideo;Audio;Recorder;
+Keywords=audio;sound;record;recorder;capture;pipewire;
+StartupNotify=true
+StartupWMClass=lyresbird
+SingleMainWindow=true

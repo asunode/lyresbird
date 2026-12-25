@@ -1,0 +1,45 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "lyresbird"
+version = "0.1.0"
+description = "Record audio from any app on Linux (PipeWire)"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Sinan Kurtoglu" }]
+requires-python = ">=3.10"
+dependencies = ["PySide6-Essentials>=6.7"]
+keywords = ["audio", "recorder", "pipewire", "linux", "gnome"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: X11 Applications :: Qt",
+    "Intended Audience :: End Users/Desktop",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Topic :: Multimedia :: Sound/Audio :: Capture/Recording",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "numpy>=1.26"]
+
+[project.scripts]
+lyresbird = "lyresbird.ui.app:main"
+lyresbird-record = "lyresbird.__main__:main"
+
+[tool.setuptools]
+packages = ["lyresbird", "lyresbird.ui"]
+
+[tool.setuptools.package-data]
+lyresbird = ["data/*.svg", "data/*.desktop.in"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-m 'not pipewire and not slow and not desktop'"
+markers = [
+    "pipewire: needs a running PipeWire session (virtual output, real capture)",
+    "slow: takes minutes (for example the 5-minute recording)",
+    "desktop: needs a real desktop session (top bar icon, keyboard shortcut)",
+]

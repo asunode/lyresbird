@@ -1,0 +1,17 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+venv/
+.pytest_cache/
+
+# Local notes, test output and recordings
+_local/
+tests/results/
+*.wav
+*.mp3
+*.flac
+!docs/**/*.png

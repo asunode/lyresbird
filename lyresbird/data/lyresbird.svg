@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+<!-- Lyresbird app icon. Copyright (c) 2026 Sinan Kurtoglu. MIT License. -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2d4373"/>
+      <stop offset="1" stop-color="#1b2446"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="112" height="112" rx="28" fill="url(#bg)"/>
+  <!-- the lyre-shaped tail: two outer feathers that curl outward at the tips -->
+  <g fill="none" stroke="#f7c15c" stroke-width="7" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M60 98 C42 92 30 76 34 55 C37 42 35 30 25 25 C20 23 16 26 18 31"/>
+    <path d="M72 98 C90 92 100 76 96 55 C93 42 95 30 105 25 C110 23 114 26 112 31"/>
+  </g>
+  <!-- the inner tail feathers as a sound wave -->
+  <g fill="none" stroke="#f6f5f4" stroke-width="6" stroke-linecap="round">
+    <path d="M47 61v16"/><path d="M56.5 49v40"/><path d="M66 39v52"/><path d="M75.5 49v40"/><path d="M85 61v16"/>
+  </g>
+  <!-- the bird: body and head -->
+  <path d="M52 101 C56 95 72 94 80 99 C84 102 80 107 72 108 C62 109 50 107 52 101 Z" fill="#f7c15c"/>
+  <circle cx="49" cy="96" r="6.5" fill="#f7c15c"/>
+  <path d="M43.5 94.5 L36 97 L43.5 99 Z" fill="#f7c15c"/>
+  <circle cx="48" cy="95" r="1.6" fill="#1b2446"/>
+</svg>
