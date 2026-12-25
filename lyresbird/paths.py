@@ -3,6 +3,7 @@
 - Recordings: the user's Music folder (XDG_MUSIC_DIR from ``user-dirs.dirs``, else ``~/Music``) / ``Lyresbird``.
 - Settings: ``$XDG_CONFIG_HOME/lyresbird/settings.json``.
 - Single-instance socket and lock: ``$XDG_RUNTIME_DIR/lyresbird.sock`` and ``lyresbird.sock.lock``.
+- Waveform cache: ``$XDG_CACHE_HOME/lyresbird/waveforms`` (size-limited; safe to delete).
 """
 from __future__ import annotations
 
@@ -19,6 +20,14 @@ def config_home() -> Path:
 
 def data_home() -> Path:
     return Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
+
+
+def cache_home() -> Path:
+    return Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
+
+
+def waveform_cache_dir() -> Path:
+    return cache_home() / APP_ID / "waveforms"
 
 
 def music_dir() -> Path:

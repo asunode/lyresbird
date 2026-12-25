@@ -113,7 +113,15 @@ def stylesheet(dark: bool) -> str:
     QPushButton#format:checked:disabled {{ background: {c['line']}; color: {c['dim']}; border-color: {c['line']}; }}
     QProgressBar#progress {{ border: none; border-radius: 2px; background: {c['meter_bg']}; }}
     QProgressBar#progress::chunk {{ border-radius: 2px; background: {c['accent']}; }}
+    QPushButton#rowicon {{ border: none; border-radius: 6px; background: transparent; padding: 0; min-width: 0; }}
+    QPushButton#rowicon:hover {{ background: {c['close_hover']}; }}
     QScrollArea, QScrollArea > QWidget > QWidget {{ background: transparent; border: none; }}
+    QScrollBar#viewer:horizontal {{ background: transparent; height: 10px; margin: 0; border: none; }}
+    QScrollBar#viewer::handle:horizontal {{ background: {c['line']}; border-radius: 4px; min-width: 24px;
+                                            margin: 2px 0; }}
+    QScrollBar#viewer::handle:horizontal:hover {{ background: {c['dim']}; }}
+    QScrollBar#viewer::add-line, QScrollBar#viewer::sub-line {{ width: 0; border: none; background: none; }}
+    QScrollBar#viewer::add-page, QScrollBar#viewer::sub-page {{ background: none; }}
     QToolTip {{ color: {c['text']}; background: {c['base']}; border: 1px solid {c['line']}; padding: 4px; }}
     """
 

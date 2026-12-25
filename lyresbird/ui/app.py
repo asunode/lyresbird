@@ -12,6 +12,7 @@ sends its command as soon as the socket is ready.
   recording does not stop).
 - shortcut: if a recording is running it stops it and shows the finish window; otherwise like show. A second
   shortcut within 1 s is ignored (pressing the key twice does not start a second recording or process).
+- view: opens the waveform viewer for a file (`lyresbird FILE`).
 With LYRESBIRD_TEST_CHANNEL=1 the same socket also accepts status queries and click commands for tests.
 
 Environment variables: LYRESBIRD_SOCKET (socket path), LYRESBIRD_THEME (light|dark), LYRESBIRD_TRAY=none (do not
@@ -95,6 +96,7 @@ class Controller(QObject):
         self.questions: dict[int, QuestionWindow] = {}
         self.finish: FinishWindow | None = None
         self.error: ErrorWindow | None = None
+        self.viewer = None   # WaveformWindow (imported on first use: it needs numpy)
         self._last_audible: dict[str, float] = {}
         self._row_info: dict[str, object] = {}
         self._with_icon: set[str] = set()
@@ -176,6 +178,11 @@ class Controller(QObject):
             return {"ok": True}
         if k == "shortcut":
             return self.shortcut(j.get("token") or None)
+        if k == "view":
+            if j.get("token"):
+                os.environ["XDG_ACTIVATION_TOKEN"] = j["token"]
+            self.show_viewer(Path(j["path"]))
+            return {"ok": True}
         if not self.test_channel:
             return {"error": "unknown command"}
         if k == "status":
@@ -277,6 +284,8 @@ class Controller(QObject):
             return {"ok": True}
         if k == "grab":
             return self._grab(j["target"], j["path"])
+        if k.startswith("viewer_"):
+            return self._viewer_command(k, j)
         if k == "quit":
             QTimer.singleShot(0, self.quit)
             return {"ok": True}
@@ -291,7 +300,7 @@ class Controller(QObject):
             w = next(iter(self.questions.values()), None)
         else:
             w = {"panel": self.panel, "recording": self.rec_window, "finish": self.finish,
-                 "error": self.error}.get(target)
+                 "error": self.error, "viewer": self.viewer}.get(target)
         if w is None:
             return {"error": f"no {target}"}
         w.ensurePolished()
@@ -306,8 +315,66 @@ class Controller(QObject):
                 elided.append(e.full_text())
         return {"ok": ok, "size": [pm.width(), pm.height()], "elided_texts": elided}
 
+    def _viewer_command(self, k: str, j: dict) -> dict:
+        v = self.viewer
+        if v is None:
+            return {"error": "no viewer"}
+        if k == "viewer_click":   # click the wave at a time (s) or at a fraction of its width
+            from PySide6.QtCore import QPoint
+            from PySide6.QtTest import QTest
+            x = v.view.x_of(float(j["seconds"])) if "seconds" in j else float(j["fraction"]) * v.view.width()
+            x = int(round(min(max(x, 0), v.view.width() - 1)))
+            QTest.mouseClick(v.view, Qt.MouseButton.LeftButton, pos=QPoint(x, v.view.wave_rect().height() // 2))
+            return {"ok": True, "time": v.view.time_at(x)}
+        if k == "viewer_double_click":
+            from PySide6.QtCore import QPoint
+            from PySide6.QtTest import QTest
+            QTest.mouseDClick(v.view, Qt.MouseButton.LeftButton, pos=QPoint(v.view.width() // 2, 20))
+            return {"ok": True}
+        if k == "viewer_key":
+            from PySide6.QtTest import QTest
+            key = {"space": Qt.Key.Key_Space, "left": Qt.Key.Key_Left, "right": Qt.Key.Key_Right,
+                   "home": Qt.Key.Key_Home}[j["key"]]
+            QTest.keyClick(v, key)
+            return {"ok": True}
+        if k == "viewer_wheel":   # wheel steps at a fraction of the width; shift / horizontal pans
+            from PySide6.QtCore import QPoint, QPointF
+            from PySide6.QtGui import QWheelEvent
+            x = float(j.get("fraction", 0.5)) * v.view.width()
+            steps = float(j.get("steps", 1))
+            horizontal = bool(j.get("horizontal"))
+            delta = QPoint(int(-120 * steps), 0) if horizontal else QPoint(0, int(120 * steps))
+            mods = Qt.KeyboardModifier.ShiftModifier if j.get("shift") else Qt.KeyboardModifier.NoModifier
+            pos = QPointF(x, 30)
+            t0 = time.perf_counter()
+            e = QWheelEvent(pos, v.view.mapToGlobal(pos), QPoint(0, 0), delta, Qt.MouseButton.NoButton, mods,
+                            Qt.ScrollPhase.NoScrollPhase, False)
+            QApplication.sendEvent(v.view, e)
+            v.view.repaint()   # paint now, so the time includes drawing the new view
+            return {"ok": True, "ms": round((time.perf_counter() - t0) * 1000, 2), "view": [v.view.start, v.view.span]}
+        if k == "viewer_hover":
+            from PySide6.QtCore import QPoint
+            from PySide6.QtTest import QTest
+            QTest.mouseMove(v.view, QPoint(int(float(j["fraction"]) * v.view.width()), 40))
+            v.view.hover_x = float(j["fraction"]) * v.view.width()   # offscreen: no real pointer
+            v.view.update()
+            return {"ok": True, "time": v.view.time_at(v.view.hover_x)}
+        if k == "viewer_button":
+            {"play": v.play_button, "all": v.all_button, "close": v.title_bar.close_button}[j["button"]].click()
+            return {"ok": True}
+        if k == "viewer_resize":
+            v.resize(int(j["width"]), int(j["height"]))
+            QApplication.processEvents()
+            return {"ok": True, "size": [v.width(), v.height()]}
+        if k == "viewer_render_times":
+            times = list(v.view.render_times)
+            v.view.render_times.clear()
+            return {"ok": True, "times": times}
+        return {"error": "unknown command"}
+
     def _windows(self):
-        return [w for w in (self.panel, self.rec_window, self.finish, self.error, *self.questions.values()) if w]
+        return [w for w in (self.panel, self.rec_window, self.finish, self.error, self.viewer,
+                            *self.questions.values()) if w]
 
     def status(self) -> dict:
         rows = []
@@ -347,6 +414,7 @@ class Controller(QObject):
                         "closing": {"mouse": f.mouse_inside, "editing": f.editing(),
                                     "timer": f.timer.remainingTime(), "focus": f.name_edit.hasFocus()},
                         "buttons": [b.text() for b in (f.delete_button, f.folder_button, f.play_button)],
+                        "waveform_button": f.view_button.text(),
                         "format": f.picker.selected(), "extension": f.ext_label.text(),
                         "converting": f.converting,
                         "conversion_text": f.convert_text.text() if f.convert_box.isVisible() else None,
@@ -364,6 +432,7 @@ class Controller(QObject):
             "tray_helper_pid": self.labelled.pid if self.labelled else 0,
             "active_window": next((type(w).__name__ for w in self._windows() if w.isActiveWindow()), None),
             "last_message": self.last_message,
+            "viewer": self.viewer.status_dict() if self.viewer else None,
         }
 
     # --- visibility ---------------------------------------------------------------------------------
@@ -433,6 +502,7 @@ class Controller(QObject):
             self.panel.setWindowIcon(theme.app_icon())
             self.panel.source_chosen.connect(self.source_chosen)
             self.panel.recent_chosen.connect(lambda p: self._open(Path(p)))
+            self.panel.recent_view.connect(lambda p: self.show_viewer(Path(p)))
             self.panel.closed.connect(self._panel_closed)
         try:
             self.watcher.start()
@@ -533,6 +603,10 @@ class Controller(QObject):
         title = row.title.full_text() if row else ""
         self.rec_info = {"key": key, "name": name, "title": "" if title == tr("common.unknown_title") else title,
                          "state": "starting", "started_at": time.monotonic(), "path": None, "warning": None}
+        if self.viewer is not None:
+            # The viewer's own playback must not end up in the recording ("All system audio" records the output):
+            # it is stopped before the recorder starts, and stays off until the recording ends.
+            self.viewer.set_recording(True)
         self.recorder = RecorderProcess(key, self.folder, self.system_output, self)
         self.recorder.started.connect(self._started)
         self.recorder.event.connect(self._recorder_event)
@@ -755,6 +829,8 @@ class Controller(QObject):
             self.recorder.deleteLater()
         self.recorder = None
         self._sync_meters()
+        if self.viewer is not None:
+            self.viewer.set_recording(False)
 
     def _recording_finished(self, result: dict) -> None:
         warning = self.rec_info.get("warning")
@@ -776,6 +852,7 @@ class Controller(QObject):
         self.finish.setWindowIcon(theme.app_icon())
         self.finish.format_chosen.connect(self._choose_format)
         self.finish.play.connect(lambda: self._open(self.finish.path))
+        self.finish.view.connect(lambda: self.show_viewer(self.finish.path))
         self.finish.open_folder.connect(lambda: self._show_in_folder(self.finish.path))
         self.finish.rename_requested.connect(self._rename)
         self.finish.delete.connect(self._delete)
@@ -887,6 +964,26 @@ class Controller(QObject):
     def _path_changed(self, old: Path, new: Path) -> None:
         if self.last_result and self.last_result.get("path") == str(old):
             self.last_result["path"] = str(new)
+        if self.viewer is not None:
+            self.viewer.path_changed(old, new)
+
+    # --- waveform viewer ----------------------------------------------------------------------------
+    def show_viewer(self, path: Path) -> None:
+        if self.viewer is None:
+            from .waveform_window import WaveformWindow
+            self.viewer = WaveformWindow()
+            self.viewer.setWindowIcon(theme.app_icon())
+            self.viewer.closed.connect(self._viewer_closed)
+        self.viewer.set_recording(self.recorder is not None)
+        self.viewer.open(path)
+        self._raise(self.viewer)
+        self.viewer.view.setFocus()
+
+    def _viewer_closed(self) -> None:
+        if self.viewer is not None:
+            self.viewer.deleteLater()
+        self.viewer = None
+        self.quit_if_idle()
 
     # --- finish: name, delete, undo -----------------------------------------------------------------
     def _rename(self, new: str) -> None:
@@ -1040,6 +1137,8 @@ class Controller(QObject):
             self.recorder.p.waitForFinished(8000)
         if self.converter is not None:
             self.converter.cancel(wait_ms=5000)
+        if self.viewer is not None and self.viewer.player is not None:
+            self.viewer.player.close()
         self.server.close()
         QLocalServer.removeServer(socket_path())
 
@@ -1116,6 +1215,7 @@ def main(argv=None) -> int:
     ap.add_argument("--shortcut", action="store_true",
                     help="keyboard shortcut: stop a running recording, otherwise open / raise the source panel")
     ap.add_argument("--version", action="store_true", help="print the version and exit")
+    ap.add_argument("file", nargs="?", type=Path, help="open this recording (WAV, MP3 or FLAC) in the waveform viewer")
     a, qt_args = ap.parse_known_args(argv)
     if a.version:
         from .. import __version__
@@ -1127,6 +1227,8 @@ def main(argv=None) -> int:
     # the window as wanting attention).
     token = os.environ.get("XDG_ACTIVATION_TOKEN") or os.environ.get("DESKTOP_STARTUP_ID") or ""
     command = {"command": "shortcut" if a.shortcut else "show", "token": token}
+    if a.file is not None:
+        command = {"command": "view", "path": str(a.file.expanduser().resolve()), "token": token}
     if send_to_instance(command) is not None:   # an instance runs: forward and exit
         return 0
     lock = single_instance_lock(command)
@@ -1149,7 +1251,9 @@ def main(argv=None) -> int:
         print("Warning: couldn't open the single-instance socket:", c.server.errorString(), file=sys.stderr)
     for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
         signal.signal(sig, lambda *_: QTimer.singleShot(0, c.quit))
-    if a.shortcut:
+    if a.file is not None:
+        c.show_viewer(Path(command["path"]))
+    elif a.shortcut:
         c.shortcut(None)   # shortcut while closed: the panel opens; a second press right after is ignored
         c.last_shortcut["first_launch"] = True
     else:

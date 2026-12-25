@@ -69,6 +69,8 @@ class SourceWatcher:
             p = n["props"]
             if p.get("media.class") != "Stream/Output/Audio":
                 continue
+            if str(p.get("node.name", "")).startswith("lyresbird-"):
+                continue   # our own playback (waveform viewer) is not a source
             corked = str(p.get("pulse.corked", "false")).lower() == "true"
             # playing streams + paused (corked) streams; the latter are shown dimmed
             if n.get("state") != "running" and not corked:

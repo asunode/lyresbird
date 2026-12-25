@@ -49,6 +49,8 @@ for tool in pw-record pw-dump; do
 done
 command -v ffmpeg >/dev/null 2>&1 && command -v ffprobe >/dev/null 2>&1 ||
     optional+=("ffmpeg and ffprobe (package: ffmpeg): needed for MP3 and FLAC; WAV works without them")
+command -v pw-cat >/dev/null 2>&1 ||
+    optional+=("pw-cat from PipeWire (package: pipewire-bin): needed to listen in the waveform viewer")
 command -v gdbus >/dev/null 2>&1 ||
     optional+=("gdbus (package: libglib2.0-bin): needed to show song titles from media players")
 /usr/bin/python3 -c 'import gi; gi.require_version("Gio", "2.0"); from gi.repository import Gio' 2>/dev/null ||

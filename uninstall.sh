@@ -1,15 +1,17 @@
 #!/usr/bin/env bash
-# Removes Lyresbird for the current user: the virtual environment, the menu entry, the icon, the settings and
-# this app's keyboard shortcut (if it was added). Recordings are never touched.
+# Removes Lyresbird for the current user: the virtual environment, the menu entry, the icon, the settings, the
+# waveform cache and this app's keyboard shortcut (if it was added). Recordings are never touched.
 set -euo pipefail
 
 DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
 CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
+CACHE_HOME="${XDG_CACHE_HOME:-$HOME/.cache}"
 APP_DIR="$DATA_HOME/lyresbird"
 VENV="$APP_DIR/venv"
 DESKTOP_FILE="$DATA_HOME/applications/lyresbird.desktop"
 ICON_FILE="$DATA_HOME/icons/hicolor/scalable/apps/lyresbird.svg"
 SETTINGS_DIR="$CONFIG_HOME/lyresbird"
+CACHE_DIR="$CACHE_HOME/lyresbird"
 SHORTCUT_PATH="/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/lyresbird/"
 
 case "${1:-}" in
@@ -38,7 +40,7 @@ removed=()
 for f in "$DESKTOP_FILE" "$ICON_FILE"; do
     if [ -e "$f" ]; then rm -f "$f"; removed+=("$f"); fi
 done
-for d in "$APP_DIR" "$SETTINGS_DIR"; do
+for d in "$APP_DIR" "$SETTINGS_DIR" "$CACHE_DIR"; do
     if [ -e "$d" ]; then rm -rf "$d"; removed+=("$d"); fi
 done
 # Icon folders that only held our icon (empty now); folders with other files stay.
