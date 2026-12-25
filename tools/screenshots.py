@@ -24,7 +24,7 @@ ARGS = [a for a in sys.argv[1:] if a != "--all"]
 KEEP_ALL = "--all" in sys.argv[1:]
 OUT = Path(ARGS[0]).resolve() if ARGS else ROOT / "docs" / "screenshots"
 # The images README.md shows (keep the two in step).
-README_IMAGES = {"panel_light", "panel_dark", "recording_dark", "finish_light", "tray_menu_light"}
+README_IMAGES = {"panel_light", "panel_dark", "recording_dark", "finish_light"}
 WORK = ROOT / "tests" / "results" / "screenshots-work"
 
 

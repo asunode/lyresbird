@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="lyresbird/data/lyresbird.svg" alt="Lyresbird app icon: a lyrebird whose lyre-shaped tail looks like a sound wave" width="96" height="96">
+</p>
+
 # Lyresbird
 
 Lyresbird lets you record audio from any app on Linux. It records just one app (a browser, a music player, a
@@ -20,10 +24,6 @@ record.
 <p align="center">
   <img src="docs/screenshots/finish_light.png" alt="The Saved window: file name, length and size, the WAV, MP3 and FLAC choice, and Delete, Open folder and Play" width="400"><br>
   <em>Saved</em>
-</p>
-<p align="center">
-  <img src="docs/screenshots/tray_menu_light.png" alt="The top bar menu while recording: Stop, the elapsed time and source, and links to the recording window and the folder" width="390"><br>
-  <em>Top bar menu</em>
 </p>
 
 The app and song names in the screenshots are made up.
@@ -104,8 +104,7 @@ To update, run `git pull` and `./install.sh` again.
 3. To stop, use **Stop** in the top bar menu, the recording window or the keyboard shortcut.
 4. The **Saved** window shows the file. Type a new name and press Enter to rename it. Choose MP3 or FLAC to
    convert it (see Features for what happens to the WAV), or delete it to the Trash (Undo is offered for
-   10 seconds). The window closes by itself after a minute unless
-   you are using it.
+   10 seconds). The window closes by itself after a minute unless you are using it.
 
 If the recorded app opens new audio and it is not clear that it belongs to the recording, a small window asks
 **Add to recording** or **Don't add**. The recording continues while it waits. If you never answer, the new audio
@@ -126,9 +125,9 @@ Run it with `--help` for all options.
 ./uninstall.sh
 ```
 
-Close Lyresbird first; the script refuses to run while it is open. It removes the app, the menu entry, the icon, the settings (`~/.config/lyresbird`) and the keyboard shortcut,
-if it was added. **Your recordings are not touched.** Delete `~/Music/Lyresbird` yourself if you no longer want
-them.
+Close Lyresbird first; the script refuses to run while it is open. It removes the app, the menu entry, the icon,
+the settings (`~/.config/lyresbird`) and the keyboard shortcut, if it was added. **Your recordings are not
+touched.** Delete `~/Music/Lyresbird` yourself if you no longer want them.
 
 ## Known limitations
 
