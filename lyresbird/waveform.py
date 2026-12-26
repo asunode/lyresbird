@@ -32,9 +32,9 @@ BLOCK = 512                  # samples per block
 FFT = 1024                   # spectrum window (this block and the previous one)
 CHUNK_BLOCKS = 1024          # blocks analysed per piece (about 11 s at 48 kHz)
 LOW_HZ, HIGH_HZ = 80.0, 10_000.0
-FFMPEG_RATE = 48_000         # decoded formats are analysed at this rate (mono)
+FFMPEG_RATE = 48_000         # decoded formats are analysed at this rate
 CACHE_LIMIT = 64 * 1024 * 1024
-VERSION = 1
+VERSION = 2                  # 2: the true sample peak is kept as well
 
 # Colour stops (position 0..1 → RGB): purple, pink, red, orange, yellow.
 STOPS = [(0.00, (124, 66, 255)), (0.27, (226, 70, 214)), (0.52, (255, 54, 84)), (0.76, (255, 138, 36)),
@@ -56,7 +56,7 @@ class SourceInfo:
     kind: str                 # "wav" (read directly) or "ffmpeg"
     format_name: str          # WAV / MP3 / FLAC / …
     rate: int                 # analysis sample rate
-    channels: int             # channels of the analysed stream (WAV: the file's; ffmpeg: 1)
+    channels: int             # channels of the decoded stream (WAV: the file's; ffmpeg: 1 or 2)
     frames: int | None        # exact (WAV) or estimated (ffmpeg) length in samples at `rate`
     data_offset: int = 0      # WAV: byte offset of the audio data
     file_channels: int = 0    # channels in the file (for the header line)
@@ -156,12 +156,23 @@ def probe(path: str | Path) -> SourceInfo:
     s = streams[0]
     name = path.suffix.lstrip(".").upper() or str(j.get("format", {}).get("format_name", "")).upper()
     frames = int(round(duration * FFMPEG_RATE)) if duration else None
-    return SourceInfo(path, "ffmpeg", name, FFMPEG_RATE, 1, frames, 0, int(s.get("channels") or 0),
+    file_channels = int(s.get("channels") or 0)
+    return SourceInfo(path, "ffmpeg", name, FFMPEG_RATE, 2 if file_channels >= 2 else 1, frames, 0, file_channels,
                       int(s.get("sample_rate") or 0))
 
 
+def _mono(a: np.ndarray) -> tuple[np.ndarray, float]:
+    """int16 frames (n × channels) → (float32 mono −1..1, the highest sample of any channel)."""
+    if a.size == 0:
+        return np.zeros(0, np.float32), 0.0
+    top = max(int(a.max()), -int(a.min())) / 32768.0
+    f = a.astype(np.float32)
+    return (f.mean(axis=1) if a.shape[1] > 1 else f[:, 0]) * (1.0 / 32768.0), top
+
+
 def read_chunks(info: SourceInfo, chunk_frames: int, stop: threading.Event | None = None):
-    """Yields float32 mono arrays (−1..1) of at most chunk_frames samples."""
+    """Yields (float32 mono array −1..1 of at most chunk_frames samples, the highest absolute sample in the
+    piece over all channels)."""
     if info.kind == "wav":
         frame_bytes = 2 * info.channels
         left = info.frames
@@ -176,27 +187,27 @@ def read_chunks(info: SourceInfo, chunk_frames: int, stop: threading.Event | Non
                 if n == 0:
                     return   # the file got shorter while reading
                 left -= n
-                a = np.frombuffer(data, "<i2", n * info.channels).reshape(n, info.channels).astype(np.float32)
-                yield (a.mean(axis=1) if info.channels > 1 else a[:, 0]) * (1.0 / 32768.0)
+                yield _mono(np.frombuffer(data, "<i2", n * info.channels).reshape(n, info.channels))
         return
     cmd = ["ffmpeg", "-nostdin", "-hide_banner", "-v", "error", "-i", str(info.path), "-map", "0:a:0",
-           "-ac", "1", "-ar", str(FFMPEG_RATE), "-f", "s16le", "-"]
+           "-ac", str(info.channels), "-ar", str(FFMPEG_RATE), "-f", "s16le", "-"]
     p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     err = bytearray()
     t = threading.Thread(target=lambda: err.extend(p.stderr.read()), daemon=True)
     t.start()
     got = 0
     try:
-        want = chunk_frames * 2
+        frame_bytes = 2 * info.channels
+        want = chunk_frames * frame_bytes
         while True:
             if stop is not None and stop.is_set():
                 raise WaveformError("cancelled")
             data = p.stdout.read(want)
             if not data:
                 break
-            data = data[:len(data) - len(data) % 2]
-            got += len(data) // 2
-            yield np.frombuffer(data, "<i2").astype(np.float32) * (1.0 / 32768.0)
+            n = len(data) // frame_bytes
+            got += n
+            yield _mono(np.frombuffer(data, "<i2", n * info.channels).reshape(n, info.channels))
         code = p.wait()
         t.join(1)
         if code != 0 and got == 0:
@@ -249,6 +260,18 @@ class BlockAnalyzer:
                 (hue * 255.0 + 0.5).astype(np.uint8))
 
 
+def peak_dbfs(peak: float) -> float | None:
+    """A sample peak (0..1) in dBFS, or None for digital silence."""
+    return 20 * float(np.log10(peak)) if peak > 0 else None
+
+
+def display_gain(top: float, fill: float = 0.85, floor_db: float = -30.0) -> float:
+    """How much the drawing is enlarged so the highest peak `top` (0..1) fills `fill` of the height. A quiet but
+    real recording fills the area like a loud one; below `floor_db` the gain stops growing, so a recording that is
+    only faint noise stays small. Only the picture changes, never the sound."""
+    return fill / max(top, 10 ** (floor_db / 20))
+
+
 class Analysis:
     """Runs in a background thread; the UI reads `snapshot()` while it grows. Thread-safe."""
 
@@ -264,6 +287,8 @@ class Analysis:
         self.blocks = 0                       # analysed so far
         self.total_blocks = cap - 1 if info.frames else None   # expected (exact once done)
         self.frames_read = 0
+        self.true_peak = 0.0                  # highest absolute sample so far, any channel (0..1)
+        self.top = 0                          # highest block peak so far (uint16 scale): the drawing is scaled to it
         self.done = False
         self.from_cache = False
         self.error: WaveformError | None = None
@@ -314,6 +339,8 @@ class Analysis:
             self.peak[self.blocks:need] = p
             self.rms[self.blocks:need] = r
             self.hue[self.blocks:need] = h
+            if n:
+                self.top = max(self.top, int(p.max()))
             self.blocks = need
 
     def run(self) -> None:
@@ -321,8 +348,9 @@ class Analysis:
             if self.use_cache and self._load_cache():
                 return
             analyzer = BlockAnalyzer(self.info.rate)
-            for x in read_chunks(self.info, CHUNK_BLOCKS * BLOCK, self.stop_event):
+            for x, top in read_chunks(self.info, CHUNK_BLOCKS * BLOCK, self.stop_event):
                 self.frames_read += len(x)
+                self.true_peak = max(self.true_peak, top)
                 self._append(*analyzer.feed(x))
             if self.frames_read == 0:
                 raise WaveformError("empty", str(self.info.path))
@@ -356,7 +384,7 @@ class Analysis:
         try:
             with np.load(f, allow_pickle=False) as z:
                 meta = json.loads(bytes(z["meta"]).decode())
-                if meta != {**self._meta(), "frames": meta.get("frames")}:
+                if meta != {**self._meta(), "frames": meta.get("frames"), "true_peak": meta.get("true_peak")}:
                     return False
                 peak, rms, hue = z["peak"], z["rms"], z["hue"]
             if not (len(peak) == len(rms) == len(hue)) or peak.dtype != np.uint16 or hue.dtype != np.uint8:
@@ -367,6 +395,8 @@ class Analysis:
             self.peak, self.rms, self.hue = peak, rms, hue
             self.blocks = self.total_blocks = len(peak)
             self.frames_read = int(meta.get("frames") or len(peak) * BLOCK)
+            self.true_peak = float(meta.get("true_peak") or 0.0)
+            self.top = int(peak.max()) if len(peak) else 0
         self.from_cache = True
         try:
             os.utime(f)   # recently used: pruned last
@@ -384,7 +414,7 @@ class Analysis:
         f = self._cache_file()
         try:
             f.parent.mkdir(parents=True, exist_ok=True)
-            meta = json.dumps({**self._meta(), "frames": self.frames_read}).encode()
+            meta = json.dumps({**self._meta(), "frames": self.frames_read, "true_peak": self.true_peak}).encode()
             tmp = f.with_name(f".{f.stem}.{os.getpid()}.tmp.npz")
             n = self.blocks
             np.savez(tmp, meta=np.frombuffer(meta, np.uint8), peak=self.peak[:n], rms=self.rms[:n],

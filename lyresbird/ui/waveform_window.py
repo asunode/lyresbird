@@ -21,9 +21,8 @@ import time
 
 import numpy as np
 from PySide6.QtCore import QEvent, QLineF, QPointF, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import (QColor, QFontMetrics, QImage, QLinearGradient, QPainter, QPainterPath, QPen,
-                           QRadialGradient)
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QScrollBar, QSizePolicy, QWidget
+from PySide6.QtGui import QColor, QFontMetrics, QImage, QLinearGradient, QPainter, QPainterPath, QPen
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QScrollBar, QSizePolicy, QWidget
 
 from . import theme
 from .player_process import PlayerProcess
@@ -32,6 +31,7 @@ from .. import waveform as wf
 from ..i18n import tr
 
 STEP = 3                      # px between line centres
+MIN_WIDTH = 580
 SILENCE = 10 ** (-50 / 20)    # peak below −50 dBFS counts as silent (flat line)
 RULER_H = 22
 JUMP = 5.0                    # s for ← / →
@@ -86,6 +86,7 @@ class WaveView(QWidget):
         self._cache_key = None
         self._cache: QImage | None = None
         self.last_render_ms = 0.0
+        self.gain = 1.0                 # display scaling of the last drawing (see waveform.display_gain)
         self.render_times: list[float] = []
 
     # --- geometry ------------------------------------------------------------------------------------
@@ -204,7 +205,11 @@ class WaveView(QWidget):
                                            span / bs / count, count)
             amp = mid - 8
             xs = (np.arange(count) + 0.5) * (w / count)
-            loud = valid & (cp >= SILENCE)
+            loud = valid & (cp >= SILENCE)     # silence is judged on the real level, before the scaling below
+            # scaled to the loudest peak so far: a quiet recording fills the area too (the picture only)
+            self.gain = wf.display_gain(a.top / 65535.0)
+            cp = np.minimum(cp * self.gain, 1.0)
+            cr = np.minimum(cr * self.gain, 1.0)
             bucket = np.minimum((ch * 63 + 0.5).astype(np.int32), 63)
             # glow: the same lines, wide and soft, on a quarter-size layer scaled up
             gw, gh = max(1, w // 4), max(1, h // 4)
@@ -216,13 +221,13 @@ class WaveView(QWidget):
             for b in np.unique(bucket[loud]):
                 sel = np.flatnonzero(loud & (bucket == b))
                 c = QColor(COLORS[b])
-                c.setAlphaF(0.55)
-                gp.setPen(QPen(c, STEP * 2.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+                c.setAlphaF(0.30)
+                gp.setPen(QPen(c, STEP * 2.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
                 gp.drawLines([QLineF(xs[i], mid - cp[i] * amp, xs[i], mid + cp[i] * amp) for i in sel])
-            # glow of the middle line
+            # a faint glow along the middle line
             if valid.any():
                 last = np.flatnonzero(valid)[-1]
-                gp.setPen(QPen(QColor(255, 255, 255, 60), 10))
+                gp.setPen(QPen(QColor(255, 255, 255, 22), 4))
                 gp.drawLine(QPointF(0, mid), QPointF(xs[last] + STEP, mid))
             gp.end()
             p.save()
@@ -230,15 +235,15 @@ class WaveView(QWidget):
             p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
             p.drawImage(QRectF(0, 0, w, h), glow)
             p.restore()
-            # the lines: outer (peak) and a brighter core (rms)
+            # the lines: outer (peak) and a slightly brighter core (rms), each in its own colour
             lw = max(1.0, STEP * 0.42)
             for b in np.unique(bucket[loud]):
                 sel = np.flatnonzero(loud & (bucket == b))
                 c = QColor(COLORS[b])
-                c.setAlphaF(0.92)
+                c.setAlphaF(0.80)
                 p.setPen(QPen(c, lw, Qt.PenStyle.SolidLine, Qt.PenCapStyle.FlatCap))
                 p.drawLines([QLineF(xs[i], mid - cp[i] * amp, xs[i], mid + cp[i] * amp) for i in sel])
-                core = lighter(COLORS[b], 0.45)
+                core = lighter(COLORS[b], 0.16)
                 p.setPen(QPen(core, lw, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
                 p.drawLines([QLineF(xs[i], mid - max(cr[i], cp[i] * 0.15) * amp, xs[i],
                                     mid + max(cr[i], cp[i] * 0.15) * amp) for i in sel])
@@ -247,11 +252,11 @@ class WaveView(QWidget):
             half = w / count / 2
             for b in np.unique(bucket[loud]):
                 sel = np.flatnonzero(loud & (bucket == b))
-                p.setPen(QPen(lighter(COLORS[b], 0.6), 1.4))
+                p.setPen(QPen(lighter(COLORS[b], 0.55), 1.0))
                 p.drawLines([QLineF(xs[i] - half, mid, xs[i] + half, mid) for i in sel])
             quiet = np.flatnonzero(valid & ~loud)
             if len(quiet):
-                p.setPen(QPen(QColor(205, 196, 235, 200), 1.4))
+                p.setPen(QPen(QColor(205, 196, 235, 190), 1.0))
                 p.drawLines([QLineF(xs[i] - half, mid, xs[i] + half, mid) for i in quiet])
             unread = np.flatnonzero(~valid & (xs < self.x_of(self.duration)))
             if len(unread):
@@ -381,13 +386,26 @@ class Legend(QWidget):
         p.end()
 
 
+def link_button(text: str) -> QPushButton:
+    """A small flat text button (secondary actions)."""
+    b = QPushButton(text)
+    b.setObjectName("link")
+    b.setFixedHeight(24)
+    b.setCursor(Qt.CursorShape.PointingHandCursor)
+    return b
+
+
 class WaveformWindow(Window):
+    """The waveform window: also where recordings are played (Saved > Play, a Recent recordings row)."""
+    open_folder_requested = Signal(object)     # Path
+    other_player_requested = Signal(object)    # Path
+    new_recording_requested = Signal()
     POLL_MS = 100
     TICK_MS = 33
 
     def __init__(self):
         super().__init__(tr("viewer.title"), 860)
-        self.setMinimumWidth(480)
+        self.setMinimumWidth(MIN_WIDTH)
         self.setMaximumWidth(16_777_215)
         self.setMinimumHeight(300)
         self.setMouseTracking(True)
@@ -399,6 +417,11 @@ class WaveformWindow(Window):
         self.name.setObjectName("title")
         self.title_bar.layout().insertWidget(2, self.name, 1)
         self.title_bar.set_marker(theme.dot(theme.colors(is_dark())["accent"], 12))
+        self.new_button = link_button(tr("viewer.new_recording"))
+        self.new_button.setToolTip(tr("viewer.new_recording_tooltip"))
+        self.new_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.new_button.clicked.connect(self.new_recording_requested)
+        self.title_bar.layout().insertWidget(3, self.new_button)
 
         top = QHBoxLayout()
         top.setSpacing(8)
@@ -406,6 +429,11 @@ class WaveformWindow(Window):
         top.addWidget(self.info, 1)
         self.status = sub_label("", wrap=False)
         top.addWidget(self.status)
+        self.other_button = link_button(tr("viewer.other_player"))
+        self.other_button.setToolTip(tr("viewer.other_player_tooltip"))
+        self.other_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.other_button.clicked.connect(self._other_player)
+        top.addWidget(self.other_button)
         self.body.addLayout(top)
 
         self.view = WaveView()
@@ -434,6 +462,9 @@ class WaveformWindow(Window):
         self.all_button.setToolTip(tr("viewer.show_all_tooltip"))
         self.all_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.all_button.clicked.connect(self.view.show_all)
+        self.folder_button = button(tr("viewer.open_folder"))
+        self.folder_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.folder_button.clicked.connect(lambda: self.path and self.open_folder_requested.emit(self.path))
         row = QHBoxLayout()
         row.setContentsMargins(0, 2, 0, 0)
         row.setSpacing(10)
@@ -443,6 +474,7 @@ class WaveformWindow(Window):
         row.addWidget(self.legend)
         row.addSpacing(6)
         row.addWidget(self.all_button)
+        row.addWidget(self.folder_button)
         self.body.addLayout(row)
 
         self.view.seek_requested.connect(self.seek_and_play)
@@ -462,6 +494,7 @@ class WaveformWindow(Window):
         self._stat = None
         self._loader: threading.Thread | None = None
         self._pending: tuple | None = None    # (token, analysis | WaveformError) from the loader thread
+        self._resume: tuple | None = None     # (position, play, view) to apply once the length is known
         self._token = 0
         self.poll = QTimer(self)
         self.poll.timeout.connect(self._poll)
@@ -473,8 +506,25 @@ class WaveformWindow(Window):
         self._update_controls()
 
     # --- opening -------------------------------------------------------------------------------------
-    def open(self, path: Path) -> None:
+    def play_file(self, path: Path) -> None:
+        """Saved > Play or a Recent recordings row: show the file and play it. The file already shown keeps its
+        place (from the start again only if it had played to the end)."""
         path = Path(path)
+        if self.path == path and self.error_code is None and not self.removed and self.analysis is not None:
+            if not (self.player and self.player.playing):
+                self.toggle()
+            return
+        self.open(path, play=True)
+
+    def state(self) -> tuple[float, bool, tuple[float, float] | None]:
+        """(position, playing, (start, span) if zoomed): kept across a rename, a conversion or Undo."""
+        playing = bool(self.player and self.player.playing)
+        pos = self.player.now() if playing else self.view.position
+        return pos, playing, ((self.view.start, self.view.span) if self.view.zoomed() else None)
+
+    def open(self, path: Path, play: bool = False, at: float = 0.0, view: tuple | None = None) -> None:
+        path = Path(path)
+        self._resume = (at, play, view)
         self._stop_analysis()
         self._token += 1
         token = self._token
@@ -486,6 +536,7 @@ class WaveformWindow(Window):
         self.view.duration = 0.0
         self.view.start = self.view.span = 0.0
         self.view.position = 0.0
+        self._view_changed()   # a new file starts showing all of it: no scroll bar from the last one
         self.view.message = tr("viewer.analyzing", percent=0)
         self.error_code = None
         self.removed = False
@@ -544,6 +595,7 @@ class WaveformWindow(Window):
                 self.view.analysis = item
                 self.view.duration = item.duration or 0.0
                 self._update_info()
+                self._apply_resume()
         a = self.analysis
         if a is None:
             return
@@ -560,11 +612,31 @@ class WaveformWindow(Window):
             self.view.duration = a.duration or self.view.duration
             self.view.message = ""
             self._update_info()
+            self._apply_resume()
         else:
             self.view.message = "" if a.blocks else tr("viewer.analyzing", percent=0)
         self.status.setText("" if a.done else tr("viewer.analyzing", percent=int(a.progress() * 100)))
         self._update_controls()
         self.view.update()
+
+    def _apply_resume(self) -> None:
+        """Once the length is known: go back to the kept place and view, and play if asked to."""
+        if self._resume is None or self.view.duration <= 0:
+            return
+        at, play, view = self._resume
+        self._resume = None
+        at = min(max(at, 0.0), self.view.duration)
+        if view is not None:
+            self.view.set_view(*view)
+        if play and self.can_play():
+            if at >= self.view.duration - 0.05:
+                at = 0.0
+            self.player.play(at)
+            self.view.set_position(at, True)
+        else:
+            self.view.set_position(at, False)
+            if at > 0 and self.player is not None:
+                self.player.seek(at)
 
     def _format_name(self) -> str:
         if self.analysis is not None:
@@ -581,9 +653,13 @@ class WaveformWindow(Window):
                                                                                    n=i.file_channels))
         if i.file_rate:
             rate = f"{i.file_rate / 1000:g}"
-            self.info.setText(tr("viewer.info_detail", length=length, format=i.format_name, rate=rate, channels=ch))
+            text = tr("viewer.info_detail", length=length, format=i.format_name, rate=rate, channels=ch)
         else:
-            self.info.setText(tr("viewer.info", length=length, format=i.format_name))
+            text = tr("viewer.info", length=length, format=i.format_name)
+        if a.done and a.error is None:   # the real (not the drawn) highest sample of the file
+            db = wf.peak_dbfs(a.true_peak)
+            text += "  ·  " + tr("viewer.peak", db="-inf" if db is None else f"{db:.1f}")
+        self.info.setText(text)
 
     def _show_error(self, code: str, detail: str = "", fmt: str = "") -> None:
         self.error_code = code
@@ -654,6 +730,7 @@ class WaveformWindow(Window):
         if on:
             self.stop_playback()
         self.recording = on
+        self.new_button.setEnabled(not on)
         if on:
             self._show_message(tr("viewer.recording"))
         elif self.message.text() == tr("viewer.recording"):
@@ -708,10 +785,11 @@ class WaveformWindow(Window):
         if now is None and not self.removed:
             self._file_removed()
         elif now is not None and self.removed:
-            self.open(self.path)   # it came back (for example Undo after Delete)
+            self.file_restored(self.path)   # it came back (for example Undo after Delete)
         elif now is not None and self._stat is not None and now != self._stat and self.analysis is not None \
                 and self.analysis.done:
-            self.open(self.path)   # changed on disk: read it again
+            pos, playing, view = self.state()
+            self.open(self.path, playing, pos, view)   # changed on disk: read it again
 
     def _file_removed(self) -> None:
         self.removed = True
@@ -721,9 +799,30 @@ class WaveformWindow(Window):
         self._update_controls()
 
     def path_changed(self, old: Path, new: Path) -> None:
-        """The controller renamed or converted the file shown here."""
-        if self.path is not None and self.path == old:
-            self.open(new)
+        """The controller renamed or converted the file shown here: show the new file at the same place, still
+        playing if it was."""
+        if self.path is None or self.path != Path(old):
+            return
+        pos, playing, view = self.state()
+        self.open(Path(new), playing, pos, view)
+
+    def file_deleted(self, path: Path) -> None:
+        """Saved > Delete: the file is in Trash now."""
+        if self.path is not None and self.path == Path(path) and not self.removed:
+            self._file_removed()
+
+    def file_restored(self, path: Path) -> None:
+        """Saved > Undo (or the file came back): show it again where it was."""
+        if self.path is not None and self.path == Path(path):
+            _, _, view = self.state()
+            self.open(self.path, False, self.view.position, view)
+
+    def _other_player(self) -> None:
+        if self.path is None:
+            return
+        if self.player is not None and self.player.playing:
+            self.player.pause()
+        self.other_player_requested.emit(self.path)
 
     # --- controls ------------------------------------------------------------------------------------
     def _update_controls(self) -> None:
@@ -731,6 +830,9 @@ class WaveformWindow(Window):
         self.play_button.setText(tr("viewer.pause") if playing else tr("viewer.play"))
         self.play_button.setEnabled(playing or self.can_play())
         self.all_button.setEnabled(self.view.zoomed())
+        here = self.path is not None and not self.removed and self.error_code != "missing"
+        self.folder_button.setEnabled(here)
+        self.other_button.setEnabled(here)
         self._update_position()
 
     def _update_position(self) -> None:
@@ -849,6 +951,8 @@ class WaveformWindow(Window):
             "wave_message": v.message, "message": self.message.text() if self.message.isVisible() else None,
             "error": self.error_code, "removed": self.removed, "recording": self.recording,
             "duration": round(v.duration, 3), "blocks": a.blocks if a else 0,
+            "peak_dbfs": (None if not a or wf.peak_dbfs(a.true_peak) is None else round(wf.peak_dbfs(a.true_peak), 2)),
+            "gain": round(wf.display_gain(a.top / 65535.0), 3) if a else None,
             "total_blocks": a.total_blocks if a else None, "done": bool(a and a.done and self.analysed_at),
             "from_cache": bool(a and a.from_cache),
             "first_wave_s": round(self.first_wave_at - self.opened_at, 3) if self.first_wave_at else None,

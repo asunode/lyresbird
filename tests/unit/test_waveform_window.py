@@ -1,5 +1,5 @@
 """The waveform viewer offscreen (no sound is played): opening, header text, errors, zoom, recording lock, and
-the buttons that open it from the panel and the finish window."""
+playing from the panel and the finish window, and following renames, conversions, Delete and Undo."""
 from pathlib import Path
 import time
 import wave
@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 pytest.importorskip("PySide6")
-from PySide6.QtCore import QEvent, QPoint, QPointF, Qt  # noqa: E402
+from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, Qt, Signal  # noqa: E402
 from PySide6.QtGui import QWheelEvent  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
@@ -68,7 +68,8 @@ def test_opens_and_shows_name_length_and_format(app, tmp_path):
     wait(app, lambda: v.status_dict()["done"])
     d = v.status_dict()
     assert d["name"] == "Morning_Show_2026-12-25_08-00.wav" and d["error"] is None
-    assert d["info"] == "12 s  ·  WAV  ·  48 kHz  ·  stereo"
+    assert d["info"] == "12 s  ·  WAV  ·  48 kHz  ·  stereo  ·  peak -6.0 dBFS" and d["peak_dbfs"] == -6.02
+    assert abs(d["gain"] - 0.85 / 0.5) < 0.01   # drawn to 85 % of the height (the file peaks at 0.5)
     assert d["duration"] == 12.0 and d["position_text"] == "00:00 / 00:12" and d["play_enabled"]
     assert d["status"] == "" and d["wave_message"] == ""
 
@@ -156,21 +157,144 @@ def test_ruler_labels():
     assert clock_fine(65, 5) == "01:05" and clock_fine(1.5, 0.5) == "00:01.5" and clock_fine(3725, 60) == "1:02:05"
 
 
-def test_open_buttons(app, tmp_path):
+class FakePlayer(QObject):
+    """Stands in for the player process: records the commands, plays nothing."""
+    opened = Signal(float, str)
+    state = Signal(bool, float)
+    ended = Signal(float)
+    error = Signal(str, str)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.log, self.playing, self.position, self.path = [], False, 0.0, None
+
+    pid = 0
+
+    def running(self):
+        return True
+
+    def open(self, path):
+        self.log.append(("open", Path(path).name))
+        self.path, self.playing, self.position = Path(path), False, 0.0
+
+    def play(self, pos=None):
+        self.log.append(("play", None if pos is None else round(pos, 2)))
+        self.playing, self.position = True, (self.position if pos is None else pos)
+
+    def pause(self):
+        self.log.append(("pause",))
+        self.playing = False
+
+    def seek(self, pos):
+        self.log.append(("seek", round(pos, 2)))
+        self.position = pos
+
+    def now(self):
+        return self.position
+
+    def stop_now(self, wait_ms=1000):
+        self.playing = False
+
+    def close(self, wait_ms=2000):
+        pass
+
+
+@pytest.fixture()
+def fake_player(monkeypatch):
+    import lyresbird.ui.waveform_window as ww
+    monkeypatch.setattr(ww, "PlayerProcess", FakePlayer)
+
+
+def test_recent_row_and_play_go_to_the_viewer(app, tmp_path):
     p = w.SourcePanel(tmp_path)
     f = wav(tmp_path / "x.wav", 1)
     p.set_recent([(f, 1.0)])
     row = p.recent_rows[0]
-    played, viewed = [], []
+    played = []
     p.recent_chosen.connect(played.append)
-    p.recent_view.connect(viewed.append)
     p.show()
-    QTest.mouseClick(row.view_button, Qt.MouseButton.LeftButton)
-    assert viewed == [str(f)] and played == []            # the small button opens the viewer only
+    assert not hasattr(row, "view_button")                 # no separate waveform button any more
     QTest.mouseClick(row, Qt.MouseButton.LeftButton, pos=QPoint(40, row.height() // 2))
-    assert played == [str(f)] and viewed == [str(f)]      # the row still plays with one click
+    assert played == [str(f)]
     fin = w.FinishWindow({"path": str(f), "seconds": 1.0, "valid_wav": True}, "1 kB")
-    opened = []
-    fin.view.connect(lambda: opened.append(True))
-    fin.view_button.click()
-    assert opened == [True] and fin.view_button.text() == "Waveform"
+    assert not hasattr(fin, "view_button")
+    assert [b.text() for b in (fin.delete_button, fin.folder_button, fin.play_button)] == \
+        ["Delete", "Open folder", "Play"] and fin.width() == 400
+
+
+def test_play_file_plays_and_keeps_place(app, tmp_path, fake_player):
+    v = WaveformWindow()
+    v.show()
+    a, b = wav(tmp_path / "a.wav", 6), wav(tmp_path / "b.wav", 4)
+    v.play_file(a)
+    wait(app, lambda: v.player.playing)
+    assert v.player.log[:2] == [("open", "a.wav"), ("play", 0.0)]
+    v.player.position = 2.5
+    v.player.pause()
+    v.view.set_position(2.5, False)
+    v.play_file(a)                       # the same file again: goes on from where it was
+    assert v.player.log[-1] == ("play", 2.5)
+    v.view.zoom_at(v.view.width() / 2, 3)
+    assert v.status_dict()["zoomed"] and v.status_dict()["scrollbar"]
+    v.play_file(b)                       # another file: from its start, all of it shown, no scroll bar
+    wait(app, lambda: v.player.playing and v.path == b)
+    assert not v.status_dict()["zoomed"] and not v.status_dict()["scrollbar"]
+    assert ("open", "b.wav") in v.player.log and v.player.log[-1] == ("play", 0.0)
+
+
+def test_rename_convert_delete_and_undo_follow(app, tmp_path, fake_player):
+    v = WaveformWindow()
+    v.show()
+    f = wav(tmp_path / "Old_Name.wav", 6)
+    v.play_file(f)
+    wait(app, lambda: v.player.playing and v.status_dict()["done"])
+    v.view.zoom_at(v.view.width() / 2, 3)
+    view = (round(v.view.start, 3), round(v.view.span, 3))
+    v.player.position = 3.0
+    new = f.rename(tmp_path / "New_Name.wav")
+    v.path_changed(f, new)                       # renamed in the Saved window while playing
+    wait(app, lambda: v.player.playing and v.path == new)
+    d = v.status_dict()
+    assert d["name"] == "New_Name.wav" and v.player.log[-1] == ("play", 3.0)
+    assert (round(v.view.start, 3), round(v.view.span, 3)) == view
+    flac = tmp_path / "New_Name.flac"
+    import shutil
+    shutil.copy(new, flac)                       # (a stand-in for the converted file)
+    v.player.position = 4.0
+    v.path_changed(new, flac)
+    wait(app, lambda: v.path == flac and v.player.playing)
+    assert v.player.log[-1] == ("play", 4.0)
+    v.player.pause()
+    v.view.set_position(4.0, False)
+    flac.unlink()
+    v.file_deleted(flac)                          # Saved > Delete
+    d = v.status_dict()
+    assert d["removed"] and d["message"] == "The file was moved or deleted." and not d["play_enabled"]
+    assert not v.folder_button.isEnabled() and not v.other_button.isEnabled()
+    shutil.copy(new, flac)
+    v.file_restored(flac)                         # Saved > Undo
+    wait(app, lambda: v.status_dict()["done"] and not v.status_dict()["removed"])
+    d = v.status_dict()
+    assert d["play_enabled"] and abs(d["position"] - 4.0) < 0.01 and v.folder_button.isEnabled()
+
+
+def test_viewer_actions(app, tmp_path, fake_player):
+    v = WaveformWindow()
+    v.show()
+    f = wav(tmp_path / "x.wav", 2)
+    got = []
+    v.open_folder_requested.connect(lambda p: got.append(("folder", p.name)))
+    v.other_player_requested.connect(lambda p: got.append(("other", p.name)))
+    v.new_recording_requested.connect(lambda: got.append(("new",)))
+    v.play_file(f)
+    wait(app, lambda: v.player.playing)
+    v.folder_button.click()
+    v.other_button.click()                        # our own playback pauses first
+    assert not v.player.playing
+    v.new_button.click()
+    assert got == [("folder", "x.wav"), ("other", "x.wav"), ("new",)]
+    v.set_recording(True)
+    assert not v.new_button.isEnabled()
+    v.set_recording(False)
+    assert v.new_button.isEnabled()
+    assert v.minimumWidth() >= 580

@@ -46,6 +46,30 @@ def encoded(src: Path, fmt: str) -> Path:
     return out
 
 
+def blocked_in(pid: int) -> dict:
+    """Where each thread of a process waits (kernel wait channel and system call number), and its pipes."""
+    out = {}
+    try:
+        for t in sorted(Path(f"/proc/{pid}/task").iterdir()):
+            row = []
+            for f in ("comm", "wchan", "syscall"):   # syscall may be unreadable (ptrace restrictions)
+                try:
+                    row.append(t.joinpath(f).read_text().split()[0] if f == "syscall" else
+                               t.joinpath(f).read_text().strip())
+                except (OSError, IndexError):
+                    row.append("?")
+            out[t.name] = row
+        out["fds"] = {}
+        for fd in Path(f"/proc/{pid}/fd").iterdir():
+            try:
+                out["fds"][fd.name] = os.readlink(fd)
+            except OSError:
+                pass
+    except OSError as e:
+        out["error"] = str(e)
+    return out
+
+
 def player_tree(a: h.App) -> dict:
     d = a.status()["viewer"] or {}
     pid = d.get("player_pid") or 0
@@ -194,6 +218,7 @@ def test_no_process_left(sink, workdir, report):
     wav = chirp_wav(workdir / "c.wav", 20)
     files = [wav] + ([encoded(wav, "mp3")] if shutil.which("ffmpeg") else [])
     a = viewer_app(workdir, sink, files=[wav])
+    tree = None
     try:
         wait_done(a)
         a.cmd_("viewer_button", button="play")
@@ -218,12 +243,17 @@ def test_no_process_left(sink, workdir, report):
         h.pause(1.5)
         left = [p for p in [tree["player"], *tree["pw_cat"], *tree["ffmpeg"]] if h.alive(p)]
         report["left_after_kill"] = left
-        assert not left, left
+        if left:
+            report["left_where"] = {p: blocked_in(p) for p in left}
+        assert not left, (left, report.get("left_where"))
         assert not h.leftover_processes()
     finally:
         if a.p.poll() is None:
             a.cmd_("quit")
             a.p.wait(10)
+        for p in [*(tree or {}).get("pw_cat", []), *(tree or {}).get("ffmpeg", []), (tree or {}).get("player")]:
+            if p and h.alive(p):   # never leave a player behind: without the virtual output it would play aloud
+                os.kill(p, signal.SIGKILL)
 
 
 # --- 4. damaged, empty, very short and vanishing files ------------------------------------------------------

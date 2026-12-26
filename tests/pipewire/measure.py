@@ -118,6 +118,28 @@ def tone_db(path, freq: float, start: float, end: float, peak: bool = False) -> 
     return float(round(20 * np.log10(v), 1)) if v > 1e-10 else -200.0
 
 
+def absent_db(path, freq: float, window_seconds: float = 0.25) -> float:
+    """The loudest a tone is anywhere in the file: maximum over Hann windows (half overlapping), dBFS.
+
+    For a tone that must be absent while another tone is present. A single rectangular DFT over the whole file
+    sees the present tone's leakage and the clicks where it starts and stops: a file with no trace of the absent
+    tone measured −79 … −91 dBFS (660 Hz present, 990 Hz absent, 6 s). Here such a file stays near −60 dBFS,
+    while 10 ms of the absent tone at −10 dBFS shows about −32 dBFS and the whole file at −50 dBFS about −49."""
+    info, offset = pcm_layout(Path(path))
+    rate, ch = info.sample_rate, info.channels
+    L = int(rate * window_seconds)
+    hann = np.hanning(L)
+    basis = np.exp(-2j * np.pi * freq * np.arange(L) / rate) * hann
+    scale = hann.sum() / 2
+    best = 0.0
+    with open(path, "rb") as f:
+        for n0 in range(0, info.frames - L + 1, L // 2):
+            f.seek(offset + n0 * ch * 2)
+            x = np.frombuffer(f.read(L * ch * 2), dtype="<i2").reshape(-1, ch).astype(np.float64).mean(axis=1) / 32768
+            best = max(best, abs(np.dot(x, basis)) / scale)
+    return float(round(20 * np.log10(best), 1)) if best > 1e-10 else -200.0
+
+
 PRESENT = 10 ** (-30 / 20)
 
 

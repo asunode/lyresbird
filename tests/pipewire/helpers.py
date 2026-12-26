@@ -12,6 +12,7 @@ Run the tests inside a memory-limited scope as well (see the README).
 from __future__ import annotations
 
 import json
+from collections import deque
 import os
 from pathlib import Path
 import select
@@ -285,11 +286,17 @@ class FakeBrowser:
 
 
 # --- recorder CLI driver -----------------------------------------------------------------------------------
+BOOT = ("import faulthandler, runpy, signal, sys; faulthandler.register(signal.SIGUSR1, all_threads=True); "
+        "sys.argv = ['lyresbird'] + sys.argv[1:]; runpy.run_module('lyresbird', run_name='__main__')")
+
+
 class Recorder:
     """Drives `python -m lyresbird --json --events`. `policy(event) -> (answer | None, delay_s)`."""
 
     def __init__(self, target, planned: float, folder: Path, policy=None, system_output: str | None = None):
-        cmd = [PY, "-m", "lyresbird", "--source", str(target), "--output-dir", str(folder), "--json",
+        # Started like `python -m lyresbird`, with faulthandler on SIGUSR1: if it does not stop, stop() prints the
+        # stack of every thread into the error message.
+        cmd = [PY, "-c", BOOT, "--source", str(target), "--output-dir", str(folder), "--json",
                "--duration", str(planned + 20), "--max-seconds", str(planned + 40)]
         cmd += ["--output", system_output] if system_output else ["--events"]
         env = dict(os.environ, LYRESBIRD_TEST_RUN=RUN_ID)
@@ -299,28 +306,39 @@ class Recorder:
         self.result = None
         self.policy = policy
         self._lock = threading.Lock()
+        self._tail: deque[str] = deque(maxlen=5)   # the last output lines, for the error message
+        self._eof = False
+        self._reader_error = None
         threading.Thread(target=self._read, daemon=True).start()
 
     def _read(self):
-        for line in self.p.stdout:
-            try:
-                j = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if "event" in j:
-                e = dict(j["event"], _at=time.monotonic())
+        try:
+            for line in self.p.stdout:
                 with self._lock:
-                    if len(self.events) < 2000:
-                        self.events.append(e)
-                if e.get("type") == "question" and self.policy:
-                    answer, delay = self.policy(e)
-                    if answer:
-                        threading.Timer(delay, self._write, args=(f"{answer} {e['no']}",)).start()
-            elif "answer" in j:
-                with self._lock:
-                    self.events.append({"type": "answer_applied", **j["answer"], "_at": time.monotonic()})
-            elif "path" in j and "frames" in j:
-                self.result = j
+                    self._tail.append(line.rstrip()[:300])
+                try:
+                    j = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if not isinstance(j, dict):
+                    continue
+                if "event" in j:
+                    e = dict(j["event"], _at=time.monotonic())
+                    with self._lock:
+                        if len(self.events) < 2000:
+                            self.events.append(e)
+                    if e.get("type") == "question" and self.policy:
+                        answer, delay = self.policy(e)
+                        if answer:
+                            threading.Timer(delay, self._write, args=(f"{answer} {e['no']}",)).start()
+                elif "answer" in j:
+                    with self._lock:
+                        self.events.append({"type": "answer_applied", **j["answer"], "_at": time.monotonic()})
+                elif "path" in j and "frames" in j:
+                    self.result = j
+            self._eof = True
+        except Exception as e:   # reported by stop(): a dead reader must not look like a silent recorder
+            self._reader_error = f"{type(e).__name__}: {e}"
 
     def _write(self, text):
         try:
@@ -334,17 +352,26 @@ class Recorder:
             return [e for e in self.events if e.get("type") == kind]
 
     def stop(self) -> dict:
+        t = time.monotonic()
         self.p.send_signal(signal.SIGINT)
         try:
             self.p.wait(20)
         except subprocess.TimeoutExpired:
+            self.p.send_signal(signal.SIGUSR1)
+            time.sleep(1.5)
             self.p.kill()
-            raise RuntimeError("the recorder did not stop")
+            raise RuntimeError("the recorder did not stop; the stacks of its threads:\n" + self.p.stderr.read()[-12000:])
+        waited = time.monotonic() - t
         end = time.monotonic() + 3
         while self.result is None and time.monotonic() < end:
             time.sleep(0.05)
         if self.result is None:
-            raise RuntimeError(f"the recorder gave no result: {self.p.stderr.read()[-800:]}")
+            with self._lock:
+                tail = list(self._tail)
+            raise RuntimeError(
+                f"the recorder gave no result (exit code {self.p.returncode}, it stopped {waited:.2f} s after "
+                f"SIGINT, output read to the end: {self._eof}, reader error: {self._reader_error}, last output "
+                f"lines: {tail}); stderr: {self.p.stderr.read()[-800:]!r}")
         return self.result
 
 
@@ -377,7 +404,9 @@ class App:
                  LYRESBIRD_TEST_CHANNEL="1", LYRESBIRD_SETTINGS=str(self.settings),
                  LYRESBIRD_OPENER_LOG=str(self.opener),
                  # a private Trash: deleted test files never reach the user's Trash
-                 XDG_DATA_HOME=str(workdir / "data"))
+                 XDG_DATA_HOME=str(workdir / "data"),
+                 # a private waveform cache; playback goes to the virtual output, never to the speakers
+                 XDG_CACHE_HOME=str(workdir / "cache"), LYRESBIRD_PLAYBACK_TARGET=system_output)
         if not real:
             e["QT_QPA_PLATFORM"] = "offscreen"
         if no_tray:

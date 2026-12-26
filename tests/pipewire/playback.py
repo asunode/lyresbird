@@ -191,8 +191,9 @@ def _music_block(seconds: float, seed: int, rate: int = RATE) -> np.ndarray:
     return np.stack([x, np.roll(x, 40)], axis=1)
 
 
-def music_wav(path: Path, seconds: float, block: float = 12.0, seed: int = 0) -> Path:
-    """Writes `seconds` of synthetic music as 16-bit stereo 48 kHz WAV, block by block (constant memory)."""
+def music_wav(path: Path, seconds: float, block: float = 12.0, seed: int = 0, gain: float = 1.0) -> Path:
+    """Writes `seconds` of synthetic music as 16-bit stereo 48 kHz WAV, block by block (constant memory).
+    gain: 0.05 gives a quiet recording (about −26 dBFS peak), 2.5 a loud one that touches full scale."""
     import wave
     with wave.open(str(path), "wb") as w:
         w.setnchannels(2)
@@ -201,7 +202,7 @@ def music_wav(path: Path, seconds: float, block: float = 12.0, seed: int = 0) ->
         done, k = 0.0, 0
         while done < seconds - 1e-9:
             d = min(block, seconds - done)
-            x = _music_block(d, seed + k)
+            x = _music_block(d, seed + k) * gain
             w.writeframes((np.clip(x, -1, 1) * 32767).astype("<i2").tobytes())
             done += d
             k += 1

@@ -10,9 +10,10 @@ from __future__ import annotations
 from pathlib import Path
 
 from . import helpers as h
-from .measure import measure, missing_time, tone_db
+from .measure import absent_db, measure, missing_time, tone_db
 
-ABSENT = -80.0
+ABSENT = -80.0            # a tone in silence: 10 ms windows (tone_db)
+ABSENT_BESIDE = -45.0     # a tone next to a present one: absent_db (see there; no trace ≈ −60, 10 ms of it ≈ −32)
 
 
 def leftover_temp(folder: Path) -> list[str]:
@@ -163,13 +164,13 @@ def test_untrusted_title_and_several_candidates(browser, workdir, report):
     d = {"questions": len(questions), "reasons": [q["reason"] for q in questions], "answers": given,
          "attached": [(a["serial"], a["automatic"]) for a in fol.of_type("attached")],
          "660_dbfs": tone_db(r["path"], 660, start, r["seconds"] - 0.3),
-         "990_dbfs": measure(Path(r["path"]), (990.0,), 0.5)["levels"]["all"]["990Hz_dbfs"],
+         "990_dbfs": absent_db(r["path"], 990.0),
          "leftover_temp": leftover_temp(folder)}
     report["several_candidates"] = d
     first_yes = [k for k, v in given.items() if v == "yes"]
     assert d["questions"] == 2 and all(x == "several candidates" for x in d["reasons"])
     assert len(d["attached"]) == 1 and d["attached"][0][0] in first_yes
-    assert d["660_dbfs"] > -20 and d["990_dbfs"] < ABSENT and not d["leftover_temp"]
+    assert d["660_dbfs"] > -20 and d["990_dbfs"] < ABSENT_BESIDE and not d["leftover_temp"]
 
 
 def test_other_streams_stay_out(browser, workdir, report):
@@ -194,12 +195,18 @@ def test_other_streams_stay_out(browser, workdir, report):
     r = fol.stop()
     for k in ("A2", "D", "C"):
         browser.cmd(f"close {k}")
-    o = measure(Path(r["path"]), (440.0, 880.0, 1320.0), 0.5)["levels"]["all"]
+    o = {f"{f:g}Hz_dbfs": absent_db(r["path"], f) for f in (880.0, 1320.0)}
     dropped = [e.get("serial") for e in fol.of_type("dropped")]
+    # The followed tone comes from two streams (A1, then A2) whose phases are unrelated, and the source itself
+    # has phase jumps when other streams change state (they are in the output's monitor too). A single DFT over
+    # the whole file adds these parts with their phases and can show anything from −12 to −35 dBFS for a tone
+    # that is at −10.5 dBFS throughout, so the present tone is measured in 10 ms windows (median), like the
+    # other following tests. The absent tones: their loudest moment anywhere in the file (absent_db).
+    o["440Hz_dbfs"] = tone_db(r["path"], 440, 0.5, r["seconds"] - 0.3)
     report.update(levels=o, attached=[(a["serial"], a["title"]) for a in fol.of_type("attached")],
                   questions=[(q["title"], q["reason"]) for q in questions], dropped=dropped,
                   foreign=r["foreign_links"])
-    assert o["880Hz_dbfs"] < ABSENT and o["1320Hz_dbfs"] < ABSENT and o["440Hz_dbfs"] > -20
+    assert o["880Hz_dbfs"] < ABSENT_BESIDE and o["1320Hz_dbfs"] < ABSENT_BESIDE and o["440Hz_dbfs"] > -20
     assert not any(q["serial"] == serial_c for q in questions) and serial_c not in dropped
     assert len(report["attached"]) == 1 and report["attached"][0][1] == "Video A" and not r["foreign_links"]
 

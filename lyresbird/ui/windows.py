@@ -402,38 +402,10 @@ class SourceRow(QFrame):
         super().focusOutEvent(e)
 
 
-class WaveButton(QPushButton):
-    """Small flat button with a drawn waveform glyph (opens the waveform viewer)."""
-
-    def __init__(self, tooltip: str, parent=None):
-        super().__init__(parent)
-        self.setObjectName("rowicon")
-        self.setFixedSize(30, 28)
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.setToolTip(tooltip)
-        self.setAccessibleName(tooltip)
-
-    def paintEvent(self, e):
-        super().paintEvent(e)
-        c = theme.colors(is_dark())
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setPen(QPen(QColor(c["accent"] if self.underMouse() else c["dim"]), 1.8, Qt.PenStyle.SolidLine,
-                      Qt.PenCapStyle.RoundCap))
-        m = self.height() / 2
-        x0 = self.width() / 2 - 8
-        for i, h in enumerate((2, 5, 8, 4, 7, 3)):
-            x = x0 + i * 3.2
-            p.drawLine(QPointF(x, m - h / 1.25), QPointF(x, m + h / 1.25))
-        p.end()
-
-
 class RecentRow(QFrame):
-    """A row in the Recent recordings section: ▶ name ………… length [wave]. Click to play; the small button at
-    the right opens the waveform viewer."""
+    """A row in the Recent recordings section: ▶ name ………… length. Click to open it in the waveform window and
+    play it."""
     chosen = Signal(str)
-    view_requested = Signal(str)
 
     def __init__(self, path: Path, seconds: float | None, parent=None):
         super().__init__(parent)
@@ -443,7 +415,7 @@ class RecentRow(QFrame):
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setToolTip(tr("panel.recent_play", name=path.name))
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(10, 5, 4, 5)
+        lay.setContentsMargins(10, 5, 12, 5)
         lay.setSpacing(10)
         self.play = QLabel("▶")
         self.play.setObjectName("sub")
@@ -455,9 +427,6 @@ class RecentRow(QFrame):
         self.length = QLabel(clock_text(seconds) if seconds is not None else "")
         self.length.setObjectName("sub")
         lay.addWidget(self.length)
-        self.view_button = WaveButton(tr("panel.recent_view", name=path.name))
-        self.view_button.clicked.connect(lambda: self.view_requested.emit(str(self.path)))
-        lay.addWidget(self.view_button)
 
     def mouseReleaseEvent(self, e):
         if e.button() == Qt.MouseButton.LeftButton and self.rect().contains(e.position().toPoint()):
@@ -473,7 +442,6 @@ class RecentRow(QFrame):
 class SourcePanel(Window):
     source_chosen = Signal(str)
     recent_chosen = Signal(str)
-    recent_view = Signal(str)
     WIDTH = 420
     ROW_H = 50
 
@@ -588,7 +556,6 @@ class SourcePanel(Window):
         for path, seconds in recordings:
             w = RecentRow(path, seconds)
             w.chosen.connect(self.recent_chosen)
-            w.view_requested.connect(self.recent_view)
             self.recent_list.addWidget(w)
             self.recent_rows.append(w)
         self.recent_section.setVisible(bool(recordings))
@@ -794,7 +761,6 @@ class FinishWindow(Window):
     """Saved: name (editable in place, the extension is kept), length and size, Delete / Open folder / Play."""
     play = Signal()
     open_folder = Signal()
-    view = Signal()
     rename_requested = Signal(str)   # new name (without extension); the controller renames and calls rename_result
     delete = Signal()
     undo = Signal()
@@ -894,19 +860,11 @@ class FinishWindow(Window):
         self.folder_button = button(tr("finish.open_folder"))
         self.play_button = button(tr("finish.play"), "primary")
         self.play_button.setDefault(True)
-        self.view_button = button(tr("finish.waveform"))
-        self.view_button.setToolTip(tr("finish.waveform_tooltip"))
+        self.play_button.setToolTip(tr("finish.play_tooltip"))
         self.delete_button.clicked.connect(self.delete)
         self.folder_button.clicked.connect(self.open_folder)
         self.play_button.clicked.connect(self.play)
-        self.view_button.clicked.connect(self.view)
-        self.button_row([self.folder_button, self.view_button, self.play_button], left=[self.delete_button])
-        # four buttons: widen the window if their text needs it (depends on the font)
-        buttons = (self.delete_button, self.folder_button, self.view_button, self.play_button)
-        for b in buttons:
-            b.ensurePolished()
-        needed = sum(max(b.minimumWidth(), b.sizeHint().width()) for b in buttons) + 3 * 8 + 2 * MARGIN + 24
-        self.setFixedWidth(max(400, needed))
+        self.button_row([self.folder_button, self.play_button], left=[self.delete_button])
         self.timer = QTimer(self)
         self.timer.setSingleShot(True)
         self.timer.timeout.connect(self._timeout)

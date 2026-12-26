@@ -213,7 +213,10 @@ class Output:
 
 class Player:
     def __init__(self):
-        self.commands: queue.Queue = queue.Queue()
+        # SimpleQueue: its put() is reentrant, so the SIGTERM handler may call it even when the signal arrives
+        # while this thread is inside put() or get() (with queue.Queue the handler waited for a lock held by its own
+        # thread, forever: the player and its pw-cat/ffmpeg stayed behind after the UI died).
+        self.commands: queue.SimpleQueue = queue.SimpleQueue()
         self.source: Source | None = None
         self.out: Output | None = None
         self.playing = False

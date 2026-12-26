@@ -128,9 +128,9 @@ def test_wav_is_read_piece_by_piece(tmp_path, monkeypatch):
     real = wf.read_chunks
 
     def spy(info, chunk, stop=None):
-        for x in real(info, chunk, stop):
+        for x, top in real(info, chunk, stop):
             sizes.append(len(x))
-            yield x
+            yield x, top
     monkeypatch.setattr(wf, "read_chunks", spy)
     a = wf.Analysis(wf.probe(f), use_cache=False)
     a.run()
@@ -202,3 +202,34 @@ def test_mp3_and_flac_through_ffmpeg(tmp_path, cache, fmt):
     sec = int(RATE / wf.BLOCK)
     assert np.median(h[sec // 2: sec]) < 0.15 and np.median(h[int(3.5 * sec): int(4.5 * sec)]) > 0.85
     assert p[int(2.3 * sec): int(2.7 * sec)].max() < 0.003   # below −50 dBFS: drawn flat
+
+
+def test_true_peak_and_display_gain(tmp_path, cache):
+    # left channel louder than right: the mono mix would hide the true peak
+    t = np.arange(RATE) / RATE
+    left, right = 0.5 * np.sin(2 * np.pi * 440 * t), 0.05 * np.sin(2 * np.pi * 440 * t)
+    f = tmp_path / "lr.wav"
+    with wave.open(str(f), "wb") as w:
+        w.setnchannels(2)
+        w.setsampwidth(2)
+        w.setframerate(RATE)
+        w.writeframes((np.stack([left, right], axis=1) * 32767).astype("<i2").tobytes())
+    a = run(f)
+    assert abs(a.true_peak - 0.5) < 0.002 and abs(wf.peak_dbfs(a.true_peak) - (-6.02)) < 0.05
+    a2 = run(f)                                    # from the cache: the same peak
+    assert a2.from_cache and abs(a2.true_peak - a.true_peak) < 1e-6
+    assert wf.peak_dbfs(0.0) is None
+    # display: a loud and a quiet recording both fill 85 %; faint noise stays small
+    assert abs(wf.display_gain(1.0) - 0.85) < 1e-9
+    assert abs(wf.display_gain(10 ** (-26 / 20)) * 10 ** (-26 / 20) - 0.85) < 1e-9
+    noise = 10 ** (-48 / 20)
+    assert wf.display_gain(noise) * noise < 0.15
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs ffmpeg")
+def test_true_peak_of_mp3(tmp_path, cache):
+    src = write_wav(tmp_path / "s.wav", tone(1000, 1, 0.25))
+    mp3 = tmp_path / "s.mp3"
+    subprocess.run(["ffmpeg", "-v", "error", "-i", str(src), "-b:a", "192k", str(mp3)], check=True)
+    a = run(mp3)
+    assert a.error is None and a.info.channels == 2 and abs(wf.peak_dbfs(a.true_peak) - (-12.04)) < 0.5

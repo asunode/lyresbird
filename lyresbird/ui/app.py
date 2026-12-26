@@ -360,7 +360,8 @@ class Controller(QObject):
             v.view.update()
             return {"ok": True, "time": v.view.time_at(v.view.hover_x)}
         if k == "viewer_button":
-            {"play": v.play_button, "all": v.all_button, "close": v.title_bar.close_button}[j["button"]].click()
+            {"play": v.play_button, "all": v.all_button, "close": v.title_bar.close_button,
+             "folder": v.folder_button, "other": v.other_button, "new": v.new_button}[j["button"]].click()
             return {"ok": True}
         if k == "viewer_resize":
             v.resize(int(j["width"]), int(j["height"]))
@@ -414,7 +415,6 @@ class Controller(QObject):
                         "closing": {"mouse": f.mouse_inside, "editing": f.editing(),
                                     "timer": f.timer.remainingTime(), "focus": f.name_edit.hasFocus()},
                         "buttons": [b.text() for b in (f.delete_button, f.folder_button, f.play_button)],
-                        "waveform_button": f.view_button.text(),
                         "format": f.picker.selected(), "extension": f.ext_label.text(),
                         "converting": f.converting,
                         "conversion_text": f.convert_text.text() if f.convert_box.isVisible() else None,
@@ -501,8 +501,7 @@ class Controller(QObject):
             self.panel = SourcePanel(self.folder)
             self.panel.setWindowIcon(theme.app_icon())
             self.panel.source_chosen.connect(self.source_chosen)
-            self.panel.recent_chosen.connect(lambda p: self._open(Path(p)))
-            self.panel.recent_view.connect(lambda p: self.show_viewer(Path(p)))
+            self.panel.recent_chosen.connect(lambda p: self.show_viewer(Path(p), play=True))
             self.panel.closed.connect(self._panel_closed)
         try:
             self.watcher.start()
@@ -851,8 +850,7 @@ class Controller(QObject):
         self.finish = FinishWindow(result, size, warning, fmt=fmt)
         self.finish.setWindowIcon(theme.app_icon())
         self.finish.format_chosen.connect(self._choose_format)
-        self.finish.play.connect(lambda: self._open(self.finish.path))
-        self.finish.view.connect(lambda: self.show_viewer(self.finish.path))
+        self.finish.play.connect(lambda: self.show_viewer(self.finish.path, play=True))
         self.finish.open_folder.connect(lambda: self._show_in_folder(self.finish.path))
         self.finish.rename_requested.connect(self._rename)
         self.finish.delete.connect(self._delete)
@@ -968,14 +966,20 @@ class Controller(QObject):
             self.viewer.path_changed(old, new)
 
     # --- waveform viewer ----------------------------------------------------------------------------
-    def show_viewer(self, path: Path) -> None:
+    def show_viewer(self, path: Path, play: bool = False) -> None:
         if self.viewer is None:
             from .waveform_window import WaveformWindow
             self.viewer = WaveformWindow()
             self.viewer.setWindowIcon(theme.app_icon())
             self.viewer.closed.connect(self._viewer_closed)
+            self.viewer.open_folder_requested.connect(self._show_in_folder)
+            self.viewer.other_player_requested.connect(self._open)
+            self.viewer.new_recording_requested.connect(self.show_panel)
         self.viewer.set_recording(self.recorder is not None)
-        self.viewer.open(path)
+        if play:
+            self.viewer.play_file(path)
+        else:
+            self.viewer.open(path)
         self._raise(self.viewer)
         self.viewer.view.setFocus()
 
@@ -1017,6 +1021,8 @@ class Controller(QObject):
         self.trash = (trashed, original)
         self.last_message = {"kind": "delete", "trash": str(trashed)}
         self.finish.show_deleted()
+        if self.viewer is not None:
+            self.viewer.file_deleted(original)
 
     def _undo(self) -> None:
         if not self.finish or not self.trash:
@@ -1031,6 +1037,8 @@ class Controller(QObject):
         self.trash = None
         self.last_message = {"kind": "undo", "path": str(original)}
         self.finish.show_restored()
+        if self.viewer is not None:
+            self.viewer.file_restored(original)
 
     def _show_in_folder(self, path: Path) -> None:
         """Opens the folder in the file manager with the file selected (org.freedesktop.FileManager1.ShowItems)."""

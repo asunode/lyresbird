@@ -117,12 +117,20 @@ def main() -> int:
             a.wait(lambda d: not d["viewer"]["playing"], 5, "pause")
             a.cmd_("viewer_hover", fraction=0.71)
             both(a, "viewer", "viewer")
-            a.cmd_("viewer_resize", width=560, height=320)
+            a.cmd_("viewer_resize", width=580, height=320)
             both(a, "viewer", "viewer_small")
             a.cmd_("viewer_resize", width=1280, height=540)
             a.cmd_("viewer_wheel", fraction=0.36, steps=5)
             a.cmd_("viewer_hover", fraction=0.55)
             both(a, "viewer", "viewer_large_zoomed")
+            # quiet and loud recordings: both fill the area (the info line gives the real peak)
+            for name, gain in (("viewer_quiet", 0.05), ("viewer_loud", 2.5)):
+                f = music_wav(a.folder / f"{'Quiet-Room' if gain < 1 else 'Loud-Stage'}_2026-12-25_21-00.wav", 40,
+                              seed=3, gain=gain)
+                a.cmd_("view", path=str(f))
+                a.wait(lambda d: d["viewer"] and d["viewer"]["done"] and d["viewer"]["path"] == str(f), 20, "viewer")
+                a.cmd_("viewer_resize", width=860, height=400)
+                both(a, "viewer", name)
             a.cmd_("viewer_button", button="close")
             a.quit()
             e = h.App("shots-error", WORK, "no_such_output", player.pid, persistent=True,

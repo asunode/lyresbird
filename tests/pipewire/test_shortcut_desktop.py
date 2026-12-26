@@ -3,7 +3,8 @@ write access to /dev/uinput.
 
 A free, temporary key combination is used (never the default key), and the shortcut points to a small wrapper
 that starts the app with test settings (offscreen, private socket, recordings in the test folder), so no window
-appears on the desktop. The shortcut is removed at the end; other custom shortcuts are left as they were.
+appears on the desktop. It is installed under a test path of its own (never the path of the user's own Lyresbird
+shortcut) and removed at the end; the user's shortcut and other custom shortcuts are checked to be unchanged.
 """
 from __future__ import annotations
 
@@ -55,7 +56,19 @@ class ExternalApp(h.App):
         return super().children()
 
 
-def test_shortcut_with_real_key_presses(browser, sink, workdir, report):
+def user_shortcut() -> dict:
+    """The installed app's own shortcut (the real path), as the user set it up."""
+    return {k: ks.gs("get", f"{ks.CUSTOM}:{REAL_PATH}", k) for k in ("name", "command", "binding")}
+
+
+REAL_PATH = ks.PATH
+
+
+def test_shortcut_with_real_key_presses(browser, sink, workdir, report, monkeypatch):
+    # The test installs and removes its temporary shortcut under a path of its own: the app's real path
+    # (custom-keybindings/lyresbird/) may hold the user's own Lyresbird shortcut, which must stay as it is.
+    monkeypatch.setattr(ks, "PATH", REAL_PATH.rstrip("/") + "-test/")
+    real_before, real_listed = user_shortcut(), REAL_PATH in ks.custom_paths()
     key, keys = next(((k, ks_) for k, ks_ in CANDIDATES if not ks.check(k)), (None, None))
     if key is None:
         pytest.skip("no free temporary key combination")
@@ -162,4 +175,5 @@ def test_shortcut_with_real_key_presses(browser, sink, workdir, report):
     assert q["finish"] and not q["panel"] and q["recording"] is None and q["recorders"] == 0
     assert q["apps"] == 1 and len(q["files"]) == 2
     assert report["custom_paths_after"] == paths_before and report["key_free_after"]
+    assert user_shortcut() == real_before and (REAL_PATH in ks.custom_paths()) == real_listed
     assert not report["leftover"]

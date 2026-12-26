@@ -194,7 +194,12 @@ class Graph:
                 self.objects[oid] = new
                 events.append(("added" if old is None else "changed", new))
             if not self.ready.is_set():
-                self.ready.set()
+                # `pw-dump -m` may print removals ([{"id": N, "info": null}]) of objects that went away while it
+                # was starting, before the initial dump. Only an array with real objects is the initial dump:
+                # until it arrives the graph is empty and must not count as ready.
+                if any(isinstance(o, dict) and (o.get("info") is not None or "metadata" in o)
+                       for o in (array if isinstance(array, list) else [])):
+                    self.ready.set()
                 events = []  # the initial dump is not an event
             self._cond.notify_all()
             listeners = list(self._listeners)

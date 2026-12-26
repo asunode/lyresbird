@@ -79,8 +79,12 @@ def record(target, folder: Path, duration: float | None, json_output: bool, labe
     path = recording_name(folder, name_app, name_title or "")
     rec = Recording(target, folder, path=path, max_seconds=max_seconds, output=output, follow=follow)
     stop = threading.Event()
+    # The signal handler only appends to a list: stop.set() takes a lock, and a signal that arrives while this
+    # thread holds it (inside stop.wait() or another handler) made the recorder hang forever. The loop below
+    # looks at the list at least every 0.2 s.
+    signalled: list[int] = []
     for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
-        signal.signal(s, lambda *_: stop.set())
+        signal.signal(s, lambda n, _: signalled.append(n))
     write_lock = threading.Lock()
 
     def say(text: str, end: str = "\n") -> None:
@@ -136,7 +140,7 @@ def record(target, folder: Path, duration: float | None, json_output: bool, labe
 
     interactive = sys.stdin.isatty() and duration is None and not event_json
     shown = 0
-    while not stop.is_set() and not rec.finished.is_set():
+    while not stop.is_set() and not signalled and not rec.finished.is_set():
         if duration is not None and rec.elapsed >= duration:
             break
         if interactive and select.select([sys.stdin], [], [], 0.2)[0]:

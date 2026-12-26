@@ -63,10 +63,13 @@ def test_end_to_end(browser, sink, workdir, report):
     d = a.wait(lambda d: d["finish_visible"], 10, "no finish window")
     report["stop_to_finish_seconds"] = round(time.monotonic() - t_stop, 2)
     r = d["last_result"]
-    a.cmd_("finish_button", button="play")
+    a.cmd_("finish_button", button="play")     # plays in the waveform window (on the virtual output)
+    v = a.wait(lambda d: (d.get("viewer") or {}).get("playing"), 10, "Play did not play in the viewer")["viewer"]
+    report["viewer"] = {"path": v["path"] == r["path"], "playing": v["playing"]}
     a.cmd_("finish_button", button="folder")
     h.pause(0.3)
     opened = a.opener.read_text().splitlines() if a.opener.exists() else []
+    a.cmd_("viewer_button", button="close")
     a.cmd_("finish_button", button="close")
     code = a.exit_code()
     browser.cmd("close A2")
@@ -88,7 +91,8 @@ def test_end_to_end(browser, sink, workdir, report):
     assert levels["before_pause"] > -20 and levels["paused_peak"] < -60 and levels["resumed"] > -20
     assert levels["closed_peak"] < -60 and levels["reopened"] > -20
     assert report["waiting_text"] == "Waiting for the source; still recording"
-    assert opened == [path, "show:" + path] and code == 0 and not report["leftover"]
+    assert opened == ["show:" + path] and code == 0 and not report["leftover"]
+    assert report["viewer"] == {"path": True, "playing": True}
     assert re.fullmatch(r"Video-A" + NAME_RE, Path(path).name)
 
 
@@ -159,7 +163,8 @@ def test_panel_extras(browser, sink, workdir, report):
     d = a.wait(lambda d: len(d["recent"]) == 3, 6, "no recent recordings")
     report["recent"] = d["recent"]
     a.cmd_("recent", index=0)
-    h.pause(0.3)
+    v = a.wait(lambda d: (d.get("viewer") or {}).get("playing"), 10, "the row did not play in the viewer")["viewer"]
+    report["viewer_path"] = Path(v["path"]).name
     report["opened"] = a.opener.read_text().splitlines() if a.opener.exists() else []
     a.quit()
     browser.cmd("close S")
@@ -176,7 +181,7 @@ def test_panel_extras(browser, sink, workdir, report):
     assert report["recent_empty"] == [] and report["order_first"] == [str(sc), str(ss)]
     assert report["order_mouse_over"] == [str(sc), str(ss)]
     assert report["recent"] == [["newest.wav", "00:03"], ["third.wav", "01:05"], ["second.wav", "00:02"]]
-    assert report["opened"] == [str(folder / "newest.wav")]
+    assert report["opened"] == [] and report["viewer_path"] == "newest.wav"
     assert '"Unknown": false' in report["icon_finder"] and not report["leftover"]
 
 
