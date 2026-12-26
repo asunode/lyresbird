@@ -5,7 +5,8 @@
 # Lyresbird
 
 Lyresbird lets you record audio from any app on Linux. It records just one app (a browser, a music player, a
-call) or all system audio. It uses PipeWire and shows a small window where you pick what to record.
+call) or all system audio. It uses PipeWire and shows a small window where you pick what to record. Afterwards it
+shows the recording as a coloured waveform and plays it from any point you click.
 
 Lyresbird is not related to any other project called Lyrebird. Only record content you have the right to
 record.
@@ -13,6 +14,9 @@ record.
 <p align="center">
   <img src="docs/screenshots/panel_light.png" alt="The source panel in the light theme: apps playing audio, each with a level meter, and recent recordings" width="420">
   <img src="docs/screenshots/panel_dark.png" alt="The same source panel in the dark theme" width="420">
+</p>
+<p align="center">
+  <img src="docs/screenshots/viewer_dark.png" alt="The waveform window: thin vertical lines on a dark background, coloured from purple for deep sounds to yellow for bright ones, the length, format and peak level above, a time ruler below, and Play, a colour scale, Show all, Open folder, Open in another player and New recording" width="640">
 </p>
 
 ## Screenshots
@@ -24,10 +28,6 @@ record.
 <p align="center">
   <img src="docs/screenshots/finish_light.png" alt="The Saved window: file name, length and size, the WAV, MP3 and FLAC choice, and Delete, Open folder and Play" width="400"><br>
   <em>Saved</em>
-</p>
-<p align="center">
-  <img src="docs/screenshots/viewer_dark.png" alt="The waveform window: thin vertical lines on a dark background, coloured from purple for deep sounds to yellow for bright ones, the length, format and peak level above, a time ruler below, and Play, a colour scale, Show all and Open folder" width="640"><br>
-  <em>Waveform</em>
 </p>
 
 The app and song names in the screenshots are made up.
@@ -161,8 +161,7 @@ Run it with `--help` for all options.
 
 Close Lyresbird first; the script refuses to run while it is open. It removes the app, the menu entry, the icon,
 the settings (`~/.config/lyresbird`), the waveform cache (`~/.cache/lyresbird`) and the keyboard shortcut, if it
-was added. **Your recordings are not
-touched.** Delete `~/Music/Lyresbird` yourself if you no longer want them.
+was added. **Your recordings are not touched.** Delete `~/Music/Lyresbird` yourself if you no longer want them.
 
 ## Known limitations
 
@@ -205,7 +204,7 @@ systemd-run --user --scope -p MemoryMax=1G -p MemorySwapMax=0 .venv/bin/python -
 .venv/bin/python -m pytest -m "pipewire and desktop"
 ```
 
-- `-m "pipewire and not slow and not desktop"` runs the tests below, in about four minutes. (A plain
+- `-m "pipewire and not slow and not desktop"` runs the tests below, in about five minutes. (A plain
   `-m pipewire` would also run the two below it.) They cover:
   - following a source that pauses, closes, reopens or changes title;
   - the question window;

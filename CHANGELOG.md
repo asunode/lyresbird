@@ -4,9 +4,7 @@ All notable changes to this project are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
-
-Planned as 0.2.0.
+## [0.2.0] - 2026-12-26
 
 ### Added
 
@@ -42,25 +40,27 @@ Planned as 0.2.0.
 - Play in the Saved window and the recent recordings no longer open an external player (see above); there is no
   separate Waveform button any more.
 - numpy is now a dependency (installed into the app's virtual environment).
-- Tests: the level of the followed tone is measured in short windows (a single measurement over the whole file
-  depended on the phase between two streams and sometimes failed); a tone that must be absent next to a present one
-  is measured at its loudest moment in short windows (the whole-file measurement had its own floor at the limit,
-  and failed now and then with no trace of the tone in the file). When the recorder gives no result or does not
-  stop, the error shows its exit code, its last output lines (such as its own error) and, if it hangs, the stack
-  of each thread. The shortcut test no longer uses the entry of your own Lyresbird shortcut.
+- Tests: when the recorder gives no result or does not stop, the error shows its exit code, its last output lines
+  (such as its own error) and, if it hangs, the stack of each thread.
 - `uninstall.sh` also removes the waveform cache. `install.sh` names `pw-cat` if it is missing.
 
 ### Fixed
 
-- A recording of "All system audio" could fail to start with "Audio output not found" (in the tests, about once in
-  45 starts while other audio streams were opening and closing). `pw-dump -m` sometimes reports a removed object
-  before its first full picture of the audio graph, and that report was taken for the full picture, so the graph
-  looked empty. The recorder now waits for the full picture. A recording of a single app was not affected (it
-  already waited up to one second for its source).
-- The command-line recorder could hang when stopped with Ctrl+C, SIGTERM or SIGHUP, rarely (more often when two
-  signals came close together): its signal handler waited for a lock that its own thread held. The handler no
-  longer takes a lock. Recordings started from the app were not affected (it stops the recorder through its
-  input). The player of the new waveform window had the same fault and is fixed as well.
+These faults were already in 0.1.0.
+
+- Recording "All system audio" sometimes failed right at the start with "Audio output not found", most often while
+  other apps were starting or stopping sounds (in the tests, about once in 45 starts). Lyresbird read PipeWire's
+  list of audio devices and streams before it was complete, so the list looked empty. It now waits for the whole
+  list. For
+  the same reason the source panel could open with an empty list for a moment. Recording a single app was not
+  affected.
+- The command-line recorder (`lyresbird-record`) could, rarely, hang instead of stopping after Ctrl+C or when it
+  was told to quit (for example at logout), most often when two such signals came close together. The file was
+  fine up to the last second, but the program did not end. Recordings started from the app were not affected.
+- The desktop test of the keyboard shortcut used the same setting as the app's real shortcut, so running it
+  removed your own Lyresbird shortcut. It now uses a setting of its own and checks that yours is unchanged.
+- Two PipeWire tests failed now and then although the recording was correct: they measured a tone over the whole
+  file at once, and the result depended on chance. They now measure the tone in short pieces.
 
 ## [0.1.0] - 2026-12-25
 
